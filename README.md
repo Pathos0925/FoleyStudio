@@ -10,8 +10,9 @@ the frame they belong to.
 - **Sound recorder**: a second tab in the app for recording a sound on its own, with no video.
 - **Scrub video maker** (`tools/make_scrub_video`): turns rendered frames into a video that
   steps instantly in both directions.
-- **Cue editor** (`tools/cue_editor/index.html`): a page you open on the computer to mark the
-  moments that need a sound. The app then shows them coming, with a countdown.
+- **Editor for the computer** (`tools/cue_editor/index.html`): a page you open in a browser to
+  mark the moments that need a sound (the app then shows them coming, with a countdown), and
+  to place sound files on the timeline by hand and send them to Blender.
 
 See [PLAN.md](PLAN.md) for design decisions and the roadmap, and
 [docs/FORMAT.md](docs/FORMAT.md) for the export format.
@@ -76,7 +77,8 @@ Frame" when importing into Blender. It scales to 720p by default (`--height 0` k
 Reacting to what you see always lands late. Cues let you see the moment coming.
 
 **1. Mark the moments on the computer.** Open `tools/cue_editor/index.html` in Chrome or Edge
-(double-click it; nothing is installed or uploaded) and drop the video on it.
+(double-click it; there is nothing to install or run, and nothing is uploaded) and drop the
+video on it.
 
 - Step to the exact frame with `←` `→` (hold `Shift` for a second at a time), `Space` plays.
 - `M` puts a cue on the frame you are looking at. Give it a label if you like.
@@ -100,9 +102,35 @@ Reacting to what you see always lands late. Cues let you see the moment coming.
 - A take recorded while one group is selected belongs to that group (shown beside its name;
   change it with ⋮ > Edit). In Blender, each group's sounds are gathered under one object.
 
+### Placing sound files by hand, on the computer
+
+The same page (`tools/cue_editor/index.html`) also places existing sound files against the
+video, without the phone and without scrubbing a heavy .blend. Use a scrub video (above) and
+stepping is instant.
+
+- Park the video on a frame and press `A` (or **+ Sound here**), or just drop sound files on
+  the page. They land on the frame showing, in the highlighted event group.
+- Each sound is a block on the timeline under the cues. **Drag it** to move it; the picture
+  follows so you can see the frame it starts on. Sounds always sit on whole frames.
+- In the **Sounds** list: type a **frame** number to put a sound exactly there, `-1f` / `+1f`
+  to nudge, **here** to start it on the frame showing, **M** to mute, and a drop-down for its
+  event group.
+- **First frame is**: set this to your render's first frame number (Blender renders usually
+  start at 1) and every frame number on the page is the Blender frame.
+- Play to hear the sounds over the video.
+- **Save for Blender** downloads `<video name>.foleyrec.zip`, the same kind of file the phone
+  shares. Import it as below.
+- **Load…** takes a cue file, or a `.foleyrec.zip` from the phone (or one saved here earlier):
+  its takes appear on the timeline alongside what you placed, so everything goes to Blender as
+  one project.
+
+What you place is remembered in the browser per video, audio included, so reopening the same
+video brings it back. WAV and FLAC files start exactly on the sample; MP3 and other lossy
+formats can add a few milliseconds of padding at the head.
+
 ### In Blender
 
-Install once: drag `dist/foleyrec_import-1.4.0.zip` onto the Blender window, or use
+Install once: drag `dist/foleyrec_import-1.5.0.zip` onto the Blender window, or use
 **Edit > Preferences > Get Extensions > ⌄ > Install from Disk**. Installing a newer zip the
 same way replaces the old version.
 

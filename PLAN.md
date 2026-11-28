@@ -21,7 +21,7 @@ frame it was performed against.
 | Android app | `app/` | Kotlin, Jetpack Compose, Media3 ExoPlayer, `AudioRecord` to WAV |
 | Blender add-on | `blender_addon/foleyrec_import/` | Extension for Blender 4.2+ (developed on 5.2) |
 | Scrub video maker | `tools/make_scrub_video.py` | Frames folder or video in, all-keyframe MP4 out (needs ffmpeg) |
-| Cue editor | `tools/cue_editor/index.html` | One self-contained web page for the computer: mark moments in the video |
+| Editor for the computer | `tools/cue_editor/index.html` | One self-contained web page: mark moments in the video, place sound files on the timeline, save for Blender |
 | File formats | `docs/FORMAT.md` | Export (`foleyrec.json` + `takes/*.wav`, zipped) and cue file (`.foleycues.json`) |
 | Shared fixture | `testdata/sample_export/` | One manifest read by both the Kotlin and the Blender tests |
 
@@ -91,6 +91,9 @@ Done
 - [x] Blender add-on: speakers or sequencer strips, update-in-place, pack into .blend
 - [x] Blender sidebar panel listing imported sounds: click to select and jump, play, mute
 - [x] Mute and solo per take in the app; muted takes arrive muted in Blender
+- [x] Placing sound files by hand in the PC editor: drag on the timeline, type a frame,
+      groups, mute, preview over the video; saves the same zip the phone shares, and can load
+      a phone export to combine both into one project
 - [x] Scrub video maker: every frame a keyframe, so stepping is immediate in both directions
 - [x] Takes belong to event groups; Blender gathers each group's speakers under one parent
       object while keeping every take its own editable speaker

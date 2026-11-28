@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FoleyRec Cue Editor</title>
+<title>FoleyRec Editor</title>
 <style>
   :root {
     --ink: #101114; --panel: #1a1c21; --panel-hi: #262930; --line: #30343c;
@@ -27,6 +27,7 @@
   button.primary { background: var(--teal); border-color: var(--teal); color: #00201c; font-weight: 600; }
   button.ghost { background: none; border-color: transparent; padding: 4px 6px; color: var(--dim); }
   button.ghost:hover:not(:disabled) { color: var(--text); border-color: var(--line); }
+  button.ghost.on { color: var(--red); border-color: var(--red); }
   :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
   input[type=text], input[type=number], select {
     background: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-width: 0;
@@ -38,12 +39,12 @@
     border-bottom: 1px solid var(--line); flex-wrap: wrap;
   }
   header h1 { font-size: 16px; margin: 0 auto 0 0; font-weight: 600; }
-  header .file { color: var(--dim); max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header .file { color: var(--dim); max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 390px; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 400px; }
   .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 16px; gap: 10px; }
   .viewer {
-    flex: 1; min-height: 160px; background: #000; border-radius: 10px; position: relative;
+    flex: 1; min-height: 140px; background: #000; border-radius: 10px; position: relative;
     display: flex; align-items: center; justify-content: center; overflow: hidden;
   }
   video { max-width: 100%; max-height: 100%; display: block; }
@@ -52,16 +53,18 @@
     align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--dim);
   }
   .drop strong { color: var(--text); font-size: 16px; }
-  .drop.over { outline: 2px dashed var(--teal); outline-offset: -10px; }
+  body.dragging .viewer { outline: 2px dashed var(--teal); outline-offset: -8px; }
   .notice { position: absolute; left: 12px; right: 12px; bottom: 12px; background: #3b1d1f; border: 1px solid var(--red);
     border-radius: 8px; padding: 10px 12px; }
+  .notice.info { background: #14302c; border-color: var(--teal); }
   .notice code { background: #0006; padding: 1px 5px; border-radius: 4px; word-break: break-all; }
 
   .readout { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
   .readout .time { font-size: 24px; }
   .readout .dim { color: var(--dim); }
-  .readout label { margin-left: auto; color: var(--dim); display: flex; align-items: center; gap: 6px; }
-  .readout input { width: 80px; }
+  .readout label { color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  .readout label:first-of-type { margin-left: auto; }
+  .readout input { width: 76px; }
   canvas#timeline { width: 100%; height: 96px; background: var(--panel); border-radius: 8px; display: block; cursor: pointer; touch-action: none; }
   .transport { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .transport .play { min-width: 84px; }
@@ -69,12 +72,12 @@
   .keys { color: var(--dim); font-size: 12px; }
   kbd { background: var(--panel-hi); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Consolas, monospace; }
 
-  aside { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  aside { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow: auto; }
   aside .head { display: flex; align-items: center; padding: 12px 14px 8px; gap: 8px; }
   aside .head h2 { font-size: 13px; margin: 0 auto 0 0; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
-  #groups { overflow: auto; padding: 0 10px 14px; flex: 1; }
-  .group { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
-  .group.active { border-color: var(--teal); }
+  #groups, #clips { padding: 0 10px 8px; }
+  .group, .clip { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
+  .group.active, .clip.selected { border-color: var(--teal); }
   .group .gh { display: flex; align-items: center; gap: 8px; padding: 8px; cursor: pointer; }
   .group .gh input[type=color] { width: 26px; height: 26px; padding: 0; border: none; background: none; cursor: pointer; flex: none; }
   .group .gh input[type=text] { flex: 1; background: transparent; border-color: transparent; font-weight: 600; }
@@ -83,12 +86,20 @@
   .cues { border-top: 1px solid var(--line); padding: 6px 8px 8px; }
   .cue { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; padding: 3px 4px; border-radius: 6px; }
   .cue.selected { background: var(--panel-hi); }
-  .cue .when { cursor: pointer; background: none; border: none; padding: 2px 4px; text-align: left; }
-  .cue .when small { color: var(--dim); }
+  .when { cursor: pointer; background: none; border: none; padding: 2px 4px; text-align: left; }
+  .when small { color: var(--dim); }
   .cue input { width: 100%; }
-  .cue .acts { display: flex; }
+  .acts { display: flex; align-items: center; }
   .cues .add { width: 100%; margin-top: 6px; }
-  .empty { color: var(--dim); padding: 4px 6px; }
+  .clip { padding: 6px 8px; }
+  .clip .row { display: flex; align-items: center; gap: 6px; }
+  .clip .row + .row { margin-top: 4px; }
+  .clip input[type=text] { flex: 1; }
+  .clip input[type=number] { width: 78px; }
+  .clip select { flex: 1; }
+  .clip .len { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .clip.muted input[type=text] { color: var(--dim); text-decoration: line-through; }
+  .empty { color: var(--dim); padding: 4px 6px; margin: 0; }
 
   @media (max-width: 900px) {
     main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 45%; }
@@ -98,13 +109,15 @@
 </head>
 <body>
 <header>
-  <h1>FoleyRec Cue Editor</h1>
+  <h1>FoleyRec Editor</h1>
   <span class="file" id="fileName"></span>
   <button id="openVideo">Open video…</button>
-  <button id="openCues" disabled>Load cues…</button>
-  <button id="save" class="primary" disabled>Save cues</button>
+  <button id="openFile" disabled title="Load a cue file (.json), or a FoleyRec export (.zip) from the phone or saved here before">Load…</button>
+  <button id="save" disabled title="Cue file for the phone app (Import cues…)">Save cues</button>
+  <button id="saveProject" class="primary" disabled title="A .foleyrec.zip of the sounds placed here, for File > Import > FoleyRec in Blender">Save for Blender</button>
   <input type="file" id="videoInput" accept="video/*,.mkv,.mov" hidden>
-  <input type="file" id="cueInput" accept=".json,application/json" hidden>
+  <input type="file" id="fileInput" accept=".json,.zip,application/json,application/zip" hidden>
+  <input type="file" id="soundInput" accept="audio/*,.wav,.flac,.mp3,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff" multiple hidden>
 </header>
 
 <main>
@@ -114,7 +127,7 @@
       <div class="drop" id="drop">
         <strong>Drop a video here</strong>
         <span>or use “Open video…”. Nothing is uploaded: the file stays on this computer.</span>
-        <span>Mark the moments that need a sound, save the cue file, and import it in the FoleyRec app.</span>
+        <span>Mark the moments that need a sound, and place sound files on the timeline.</span>
       </div>
       <div class="notice" id="notice" hidden></div>
     </div>
@@ -124,9 +137,12 @@
       <span class="dim mono" id="frame">frame 0</span>
       <span class="dim mono" id="length"></span>
       <label>Frame rate <input type="number" id="fps" class="mono" min="1" max="480" step="0.001" value="24"> fps</label>
+      <label title="The number of the video's first frame. Set it to match your render (Blender renders usually start at 1) and every frame number shown here is the Blender frame.">
+        First frame is <input type="number" id="frameBase" class="mono" step="1" value="0">
+      </label>
     </div>
 
-    <canvas id="timeline" aria-label="Timeline: click or drag to scrub, scroll to zoom"></canvas>
+    <canvas id="timeline" aria-label="Timeline: click or drag to scrub, drag a sound to move it, scroll to zoom"></canvas>
 
     <div class="transport">
       <button data-step-ms="-1000" title="Back one second (Shift+←)">−1 s</button>
@@ -138,11 +154,12 @@
         <option value="0.25">¼ speed</option><option value="0.5">½ speed</option><option value="1" selected>Full speed</option>
       </select>
       <span class="spacer"></span>
+      <button id="addSound" title="Place sound files at this frame, in the highlighted group (A)" disabled>+ Sound here</button>
       <button id="addCue" class="primary" title="Add a cue here to the highlighted group (M)" disabled>+ Cue here</button>
     </div>
     <div class="keys">
-      <kbd>Space</kbd> play · <kbd>←</kbd> <kbd>→</kbd> frame · <kbd>Shift</kbd>+arrows second · <kbd>M</kbd> add cue ·
-      <kbd>[</kbd> <kbd>]</kbd> previous / next cue · <kbd>Del</kbd> remove selected cue · <kbd>1</kbd>–<kbd>9</kbd> pick group · scroll on the timeline to zoom
+      <kbd>Space</kbd> play · <kbd>←</kbd> <kbd>→</kbd> frame · <kbd>Shift</kbd>+arrows second · <kbd>M</kbd> cue · <kbd>A</kbd> sound ·
+      <kbd>[</kbd> <kbd>]</kbd> previous / next cue · <kbd>Del</kbd> remove selected · <kbd>1</kbd>–<kbd>9</kbd> pick group · scroll on the timeline to zoom · drop sound files anywhere
     </div>
   </section>
 
@@ -152,6 +169,11 @@
       <button id="addGroup" disabled>+ Group</button>
     </div>
     <div id="groups"><p class="empty">Open a video to start.</p></div>
+    <div class="head">
+      <h2>Sounds</h2>
+      <button id="addSound2" disabled>+ Sound</button>
+    </div>
+    <div id="clips"></div>
   </aside>
 </main>
 
@@ -161,15 +183,23 @@ const $ = (id) => document.getElementById(id);
 const video = $("video"), timeline = $("timeline"), ctx = timeline.getContext("2d");
 const PALETTE = ["#F5A524", "#3DD6C3", "#E5484D", "#8B7CF6", "#4CC38A", "#F76B8A", "#5EB0EF", "#D9D9D9"];
 const COMMON_FPS = [12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120];
+const AUDIO_EXT = /\.(wav|flac|mp3|ogg|oga|opus|m4a|aac|aif|aiff)$/i;
+const VIDEO_EXT = /\.(mp4|m4v|mov|mkv|webm|avi)$/i;
 
 const state = {
-  file: null,          // {name, size}
+  file: null,          // {name, size} of the open video
   fps: 24,
+  frameBase: 0,        // number shown for the video's first frame
   groups: [],          // [{id, name, color, cues: [{time_ms, label}]}]
-  active: null,        // id of the group new cues go to
-  selected: null,      // {group, index}
-  peaks: null,         // Float32Array of waveform peaks, 0..1
+  active: null,        // id of the group new cues and sounds go to
+  selected: null,      // selected cue: {group, index}
+  clips: [],           // placed sounds, see addSounds()
+  selectedClip: null,  // id of the selected sound
+  projectId: null,     // stable id of the export, so Blender updates instead of duplicating
+  projectName: "",
+  peaks: null,         // waveform of the video's own sound, 0..1
   view: [0, 1],        // visible part of the timeline as fractions of the duration
+  dirty: false,
 };
 
 // ------------------------------------------------------------------ time and frames
@@ -179,12 +209,15 @@ const frameOf = (t) => Math.max(0, Math.floor(t * state.fps + 1e-4));
 const lastFrame = () => Math.max(0, frameOf(duration() - 1e-3));
 // Same rounding as the phone app parks on: whole ms at or just before the frame's timestamp.
 const msOfFrame = (f) => Math.floor(f * 1000 / state.fps + 1e-6);
-// ...and its exact inverse: the frame a stored cue time belongs to.
+// ...and its exact inverse: the frame a stored time belongs to.
 const frameOfMs = (ms) => Math.max(0, Math.ceil(ms * state.fps / 1000 - 1e-6));
+// Frame numbers are shown counting from "First frame is", so they can match the render's.
+const shown = (frame) => frame + state.frameBase;
 const fmt = (ms) => {
   ms = Math.max(0, Math.round(ms));
   return `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
 };
+const nowMs = () => msOfFrame(frameOf(video.currentTime));
 
 function seekFrame(f) {
   if (!state.file) return;
@@ -195,19 +228,36 @@ function seekFrame(f) {
 function seekMs(ms) { seekFrame(frameOfMs(ms)); }
 function stepFrames(n) { video.pause(); seekFrame(frameOf(video.currentTime) + n); }
 
+// ------------------------------------------------------------------ messages
+
+let noticeTimer = 0;
+/** A short message over the bottom of the picture. Errors stay until the next one; info fades. */
+function say(html, isError) {
+  const n = $("notice");
+  clearTimeout(noticeTimer);
+  n.className = "notice" + (isError ? "" : " info");
+  n.innerHTML = html;
+  n.hidden = false;
+  if (!isError) noticeTimer = setTimeout(() => { n.hidden = true; }, 5000);
+}
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
 // ------------------------------------------------------------------ opening a video
 
 let opening = 0;
 async function openVideo(file) {
   if (!file) return;
   const token = ++opening;
+  stopClips();
   if (video.src) URL.revokeObjectURL(video.src);
   state.file = { name: file.name, size: file.size };
-  state.groups = []; state.active = null; state.selected = null; state.peaks = null; state.view = [0, 1]; state.dirty = false;
+  Object.assign(state, { groups: [], active: null, selected: null, clips: [], selectedClip: null, peaks: null, view: [0, 1],
+    dirty: false, frameBase: 0, projectId: null, projectName: file.name.replace(/\.[^.]+$/, "") });
   $("notice").hidden = true;
   $("drop").hidden = true;
   $("fileName").textContent = file.name;
   $("groups").innerHTML = `<p class="empty">Opening…</p>`;
+  $("clips").innerHTML = "";
   video.src = URL.createObjectURL(file);
   video.load();
   const ok = await new Promise((resolve) => {
@@ -217,10 +267,13 @@ async function openVideo(file) {
   // Unplayable (the error handler explains), or another video was opened meanwhile.
   if (!ok || token !== opening) return;
 
-  for (const id of ["openCues", "save", "addCue", "addGroup"]) $(id).disabled = false;
+  for (const id of ["openFile", "save", "saveProject", "addCue", "addGroup", "addSound", "addSound2"]) $(id).disabled = false;
   $("length").textContent = `of ${fmt(duration() * 1000)}`;
-  const saved = restoreDraft();
+  const saved = await restoreDraft();
+  if (token !== opening) return;
   if (!saved) { await detectFps(); if (token !== opening) return; addGroup("Events"); }
+  if (!state.projectId) state.projectId = newId(12);
+  $("frameBase").value = state.frameBase;
   state.dirty = false;
   render();
   loadWaveform(file);
@@ -262,38 +315,42 @@ function setFps(fps) {
   $("fps").value = fps;
 }
 
+/** Peaks of a decoded sound, normalised to 0..1, for drawing. */
+function peaksOf(audio, buckets) {
+  const data = audio.getChannelData(0), per = Math.max(1, Math.floor(data.length / buckets));
+  const peaks = new Float32Array(buckets);
+  let top = 0;
+  for (let b = 0; b < buckets; b++) {
+    let m = 0;
+    for (let i = b * per, end = Math.min(data.length, i + per); i < end; i++) { const v = Math.abs(data[i]); if (v > m) m = v; }
+    peaks[b] = m; if (m > top) top = m;
+  }
+  if (top > 0) for (let b = 0; b < buckets; b++) peaks[b] /= top;
+  return peaks;
+}
+
 /** Draws the sound of the video (if it has any) behind the timeline: impacts are easy to spot. */
 async function loadWaveform(file) {
   if (file.size > 400 * 1024 * 1024) return;
   try {
-    const audio = await new (window.AudioContext || window.webkitAudioContext)().decodeAudioData(await file.arrayBuffer());
+    const audio = await audioContext().decodeAudioData(await file.arrayBuffer());
     if (!state.file || state.file.name !== file.name) return;
-    const data = audio.getChannelData(0), buckets = 4000, per = Math.max(1, Math.floor(data.length / buckets));
-    const peaks = new Float32Array(buckets);
-    let top = 0;
-    for (let b = 0; b < buckets; b++) {
-      let m = 0;
-      for (let i = b * per, end = Math.min(data.length, i + per); i < end; i++) { const v = Math.abs(data[i]); if (v > m) m = v; }
-      peaks[b] = m; if (m > top) top = m;
-    }
-    if (top > 0) for (let b = 0; b < buckets; b++) peaks[b] /= top;
-    state.peaks = peaks;
+    state.peaks = peaksOf(audio, 4000);
     draw();
   } catch (_) { /* no sound track, or a codec the browser cannot decode: the timeline just stays plain */ }
 }
 
 video.addEventListener("error", () => {
   if (!state.file) return;
-  const n = $("notice");
-  n.hidden = false;
-  n.innerHTML = "This browser cannot play that video (often HEVC/H.265 or an unusual container). " +
+  say("This browser cannot play that video (often HEVC/H.265 or an unusual container). " +
     "Try Chrome or Edge, or make a copy it can play - the timing stays identical:<br>" +
-    "<code>ffmpeg -i \"" + escapeHtml(state.file.name) + "\" -c:v libx264 -crf 20 -c:a aac preview.mp4</code>";
+    "<code>ffmpeg -i \"" + escapeHtml(state.file.name) + "\" -c:v libx264 -crf 20 -c:a aac preview.mp4</code>", true);
 });
 
 // ------------------------------------------------------------------ groups and cues
 
-const uid = () => "g" + Math.random().toString(36).slice(2, 8);
+const newId = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => (b % 36).toString(36)).join("");
+const uid = () => "g" + newId(6);
 const group = (id) => state.groups.find((g) => g.id === id);
 
 function addGroup(name) {
@@ -307,7 +364,7 @@ function addGroup(name) {
 function addCueHere() {
   if (!state.file) return;
   const g = group(state.active) || addGroup();
-  const time = msOfFrame(frameOf(video.currentTime));
+  const time = nowMs();
   let index = g.cues.findIndex((c) => c.time_ms === time);
   if (index < 0) {
     g.cues.push({ time_ms: time, label: "" });
@@ -315,6 +372,7 @@ function addCueHere() {
     index = g.cues.findIndex((c) => c.time_ms === time);
   }
   state.selected = { group: g.id, index };
+  state.selectedClip = null;
   changed();
 }
 
@@ -340,18 +398,145 @@ function allCues() {
 }
 
 function jumpCue(direction) {
-  const now = msOfFrame(frameOf(video.currentTime));
+  const now = nowMs();
   const cues = allCues();
   const hit = direction > 0 ? cues.find((x) => x.c.time_ms > now) : cues.reverse().find((x) => x.c.time_ms < now);
   if (!hit) return;
   state.active = hit.g.id;
   state.selected = { group: hit.g.id, index: hit.index };
+  state.selectedClip = null;
   video.pause();
   seekMs(hit.c.time_ms);
   render();
 }
 
-// ------------------------------------------------------------------ saving and loading
+// ------------------------------------------------------------------ sounds placed on the timeline
+
+let sharedAudio = null;
+const audioContext = () => sharedAudio || (sharedAudio = new (window.AudioContext || window.webkitAudioContext)());
+const clip = (id) => state.clips.find((c) => c.id === id);
+
+/** Sample rate, channels and bit depth straight from a WAV header (other formats: null). */
+function wavInfo(buffer) {
+  const v = new DataView(buffer);
+  const tag = (o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (buffer.byteLength < 28 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
+  for (let o = 12; o + 8 <= buffer.byteLength;) {
+    const size = v.getUint32(o + 4, true);
+    if (tag(o) === "fmt " && o + 24 <= buffer.byteLength) {
+      return { channels: v.getUint16(o + 10, true), sample_rate: v.getUint32(o + 12, true), bit_depth: v.getUint16(o + 22, true) };
+    }
+    o += 8 + size + (size & 1);
+  }
+  return null;
+}
+
+/** Decodes a sound file into a clip (not yet placed anywhere). Throws if it is not audio. */
+async function makeClip(blob, fileName, fields) {
+  const bytes = await blob.arrayBuffer();
+  const info = wavInfo(bytes);
+  const audio = await audioContext().decodeAudioData(bytes.slice(0));
+  return Object.assign({
+    id: "t" + newId(11),
+    name: fileName.replace(/\.[^.]+$/, ""),
+    fileName,
+    blob,
+    buffer: audio,
+    peaks: peaksOf(audio, 240),
+    duration_ms: Math.round(audio.duration * 1000),
+    info,
+    start_ms: 0,
+    group: "",
+    muted: false,
+    notes: "",
+  }, fields || {});
+}
+
+/** Places sound files on the timeline at `atMs` (default: the frame on screen), in the highlighted group. */
+async function addSounds(files, atMs) {
+  if (!state.file) { say("Open the video first, then add sounds.", true); return; }
+  const start = atMs === undefined ? nowMs() : atMs;
+  const failed = [];
+  let added = null;
+  for (const file of files) {
+    try {
+      added = await makeClip(file, file.name, { start_ms: start, group: group(state.active) ? state.active : "" });
+      state.clips.push(added);
+      audioStore.put(added.id, file);
+    } catch (_) { failed.push(file.name); }
+  }
+  if (added) { state.selectedClip = added.id; state.selected = null; changed(); }
+  if (failed.length) say("Could not read as sound: " + failed.map(escapeHtml).join(", "), true);
+}
+
+function moveClipTo(c, frame) {
+  c.start_ms = msOfFrame(Math.min(lastFrame(), Math.max(0, frame)));
+}
+
+function removeClip(c) {
+  state.clips = state.clips.filter((x) => x !== c);
+  if (state.selectedClip === c.id) state.selectedClip = null;
+  audioStore.del(c.id);
+  changed();
+  scheduleClips();
+}
+
+// Hearing the sounds: each clip is started against the video's clock when playback begins,
+// and all are restarted whenever the video jumps or changes speed.
+const sounding = new Set();
+function stopClips() {
+  for (const node of sounding) { try { node.stop(); } catch (_) {} }
+  sounding.clear();
+}
+function scheduleClips() {
+  stopClips();
+  if (video.paused || video.seeking || !state.clips.length) return;
+  const ac = audioContext();
+  if (ac.state === "suspended") ac.resume();
+  const t = video.currentTime, rate = video.playbackRate || 1, now = ac.currentTime;
+  for (const c of state.clips) {
+    if (c.muted || !c.buffer) continue;
+    const start = c.start_ms / 1000;
+    if (start + c.buffer.duration <= t) continue;
+    const node = ac.createBufferSource();
+    node.buffer = c.buffer;
+    node.playbackRate.value = rate;
+    node.connect(ac.destination);
+    if (start >= t) node.start(now + (start - t) / rate); else node.start(now, t - start);
+    sounding.add(node);
+  }
+}
+for (const ev of ["playing", "seeked", "ratechange"]) video.addEventListener(ev, scheduleClips);
+for (const ev of ["pause", "waiting", "ended", "seeking"]) video.addEventListener(ev, stopClips);
+
+// The audio itself is kept in the browser's IndexedDB (it is too big for the text draft),
+// so sounds placed here come back when the same video is opened again.
+const audioStore = (() => {
+  let opened;
+  const db = () => opened || (opened = new Promise((resolve, reject) => {
+    const req = indexedDB.open("foleyrec-editor", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("audio");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+  const run = async (mode, work) => {
+    try {
+      const store = (await db()).transaction("audio", mode).objectStore("audio");
+      return await new Promise((resolve, reject) => {
+        const req = work(store);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) { return undefined; /* private window, or storage refused: sounds just are not kept */ }
+  };
+  return {
+    put: (id, blob) => run("readwrite", (s) => s.put(blob, id)),
+    get: (id) => run("readonly", (s) => s.get(id)),
+    del: (id) => run("readwrite", (s) => s.delete(id)),
+  };
+})();
+
+// ------------------------------------------------------------------ cue file (for the phone)
 
 function cueFile() {
   return {
@@ -362,9 +547,8 @@ function cueFile() {
   };
 }
 
-function loadCueFile(data) {
-  if (!data || data.format !== "foleycues" || !Array.isArray(data.groups)) throw new Error("That is not a FoleyRec cue file.");
-  state.groups = data.groups.map((g, i) => ({
+function readGroups(list) {
+  return list.map((g, i) => ({
     id: typeof g.id === "string" && g.id ? g.id : uid(),
     name: String(g.name || `Group ${i + 1}`),
     color: /^#[0-9a-f]{6}$/i.test(g.color) ? g.color : PALETTE[i % PALETTE.length],
@@ -373,55 +557,271 @@ function loadCueFile(data) {
       .map((c) => ({ time_ms: Math.round(c.time_ms), label: String(c.label || "") }))
       .sort((a, b) => a.time_ms - b.time_ms),
   }));
+}
+
+function loadCueFile(data) {
+  if (!data || data.format !== "foleycues" || !Array.isArray(data.groups)) throw new Error("That is not a FoleyRec cue file.");
+  state.groups = readGroups(data.groups);
   if (data.video && data.video.fps > 0) setFps(data.video.fps);
   state.active = state.groups.length ? state.groups[0].id : null;
   state.selected = null;
+  // Sounds that pointed at a group which is gone now belong to none.
+  for (const c of state.clips) if (!group(c.group)) c.group = "";
 }
+
+function download(blob, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function saveCues() {
+  download(new Blob([JSON.stringify(cueFile(), null, 2)], { type: "application/json" }), state.file.name.replace(/\.[^.]+$/, "") + ".foleycues.json");
+  state.dirty = false;
+}
+
+// ------------------------------------------------------------------ project zip (for Blender)
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; table[n] = c >>> 0; }
+  return table;
+})();
+function crc32(bytes) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+/** A plain (uncompressed) zip of `entries` = [{path, bytes: Uint8Array}]. Audio barely compresses anyway. */
+function zipStore(entries) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = enc.encode(e.path), crc = crc32(e.bytes), size = e.bytes.length;
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034B50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true); // UTF-8 names
+    local.setUint32(14, crc, true); local.setUint32(18, size, true); local.setUint32(22, size, true); local.setUint16(26, name.length, true);
+    parts.push(local.buffer, name, e.bytes);
+    const cd = new DataView(new ArrayBuffer(46));
+    cd.setUint32(0, 0x02014B50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true);
+    cd.setUint32(16, crc, true); cd.setUint32(20, size, true); cd.setUint32(24, size, true); cd.setUint16(28, name.length, true);
+    cd.setUint32(42, offset, true);
+    central.push(cd.buffer, name);
+    offset += 30 + name.length + size;
+  }
+  const cdSize = central.reduce((n, p) => n + p.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054B50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+}
+
+/** Reads a zip (stored or deflated entries) into a Map of path -> async () => Blob. */
+async function readZip(file) {
+  const tail = new DataView(await file.slice(Math.max(0, file.size - 66000)).arrayBuffer());
+  let at = -1;
+  for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054B50) { at = i; break; }
+  if (at < 0) throw new Error("That is not a zip file.");
+  const count = tail.getUint16(at + 10, true), cdSize = tail.getUint32(at + 12, true), cdOffset = tail.getUint32(at + 16, true);
+  const cd = new DataView(await file.slice(cdOffset, cdOffset + cdSize).arrayBuffer());
+  const dec = new TextDecoder(), entries = new Map();
+  for (let o = 0, i = 0; i < count && o + 46 <= cd.byteLength; i++) {
+    const method = cd.getUint16(o + 10, true), size = cd.getUint32(o + 20, true);
+    const nameLen = cd.getUint16(o + 28, true), extraLen = cd.getUint16(o + 30, true), commentLen = cd.getUint16(o + 32, true);
+    const headerAt = cd.getUint32(o + 42, true);
+    const name = dec.decode(new Uint8Array(cd.buffer, o + 46, nameLen));
+    entries.set(name, async () => {
+      const head = new DataView(await file.slice(headerAt, headerAt + 30).arrayBuffer());
+      const dataAt = headerAt + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+      const raw = file.slice(dataAt, dataAt + size);
+      if (method === 0) return raw;
+      if (method !== 8) throw new Error("Unsupported zip compression.");
+      return new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob();
+    });
+    o += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+/** The manifest and files of the export, in the format the phone writes (docs/FORMAT.md). */
+function buildProject() {
+  const used = new Set();
+  const takes = [], files = [];
+  for (const c of [...state.clips].sort((a, b) => a.start_ms - b.start_ms)) {
+    // File names must be unique in the zip and safe on any disk.
+    const ext = (c.fileName.match(/\.[A-Za-z0-9]+$/) || [".wav"])[0].toLowerCase();
+    const base = c.fileName.replace(/\.[^.]+$/, "").replace(/[^\w\-. ]+/g, "_").replace(/^[. ]+|[. ]+$/g, "") || "sound";
+    let name = base + ext;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}_${n}${ext}`;
+    used.add(name.toLowerCase());
+    files.push({ path: "takes/" + name, blob: c.blob });
+    takes.push(Object.assign({
+      id: c.id,
+      name: c.name.trim() || base,
+      file: "takes/" + name,
+      start_ms: c.start_ms,
+      start_frame: frameOfMs(c.start_ms),
+      duration_ms: c.duration_ms,
+      offset_ms: 0,
+      created_at: c.created_at || new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+      notes: c.notes || "",
+      muted: !!c.muted,
+      group: group(c.group) ? c.group : "",
+    }, c.info || {}));
+  }
+  const manifest = {
+    format: "foleyrec",
+    version: 1,
+    id: state.projectId,
+    name: state.projectName || state.file.name.replace(/\.[^.]+$/, ""),
+    created_at: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+    video: {
+      file_name: state.file.name, duration_ms: Math.round(duration() * 1000), fps: state.fps,
+      width: video.videoWidth || 0, height: video.videoHeight || 0, device_uri: "",
+    },
+    takes,
+    cue_groups: cueFile().groups,
+    cue_view: "*",
+  };
+  return { manifest, files };
+}
+
+async function buildProjectZip() {
+  const { manifest, files } = buildProject();
+  const entries = [{ path: "foleyrec.json", bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) }];
+  for (const f of files) entries.push({ path: f.path, bytes: new Uint8Array(await f.blob.arrayBuffer()) });
+  return zipStore(entries);
+}
+
+async function saveProject() {
+  if (!state.clips.length) { say("Place at least one sound first. (Cues on their own are saved with “Save cues”.)", true); return; }
+  download(await buildProjectZip(), state.file.name.replace(/\.[^.]+$/, "") + ".foleyrec.zip");
+  state.dirty = false;
+  // Only name a number if the user told us the render's numbering; otherwise Blender's default is right.
+  const startFrame = state.frameBase ? ` Set “Video Starts at Frame” to ${state.frameBase}.` : "";
+  say(`Saved ${state.clips.length} sound${state.clips.length === 1 ? "" : "s"}. In Blender: File > Import > FoleyRec.${startFrame}`);
+}
+
+/**
+ * Brings in a FoleyRec export (from the phone, or saved here before): its sounds are added to
+ * what is here (a sound already here is replaced by its newer version), its groups are added.
+ */
+async function loadProjectZip(file) {
+  const zip = await readZip(file);
+  if (!zip.has("foleyrec.json")) throw new Error("That zip has no foleyrec.json - is it a FoleyRec export?");
+  const manifest = JSON.parse(await (await zip.get("foleyrec.json")()).text());
+  if (!manifest || manifest.format !== "foleyrec" || !Array.isArray(manifest.takes)) throw new Error("That is not a FoleyRec export.");
+
+  for (const g of readGroups(manifest.cue_groups || [])) if (!group(g.id)) state.groups.push(g);
+  if (!state.active && state.groups.length) state.active = state.groups[0].id;
+  // Keep the export's identity when starting from it, so Blender updates the same speakers.
+  if (!state.clips.length && manifest.id) { state.projectId = String(manifest.id); state.projectName = String(manifest.name || state.projectName); }
+
+  let added = 0;
+  const missing = [];
+  for (const take of manifest.takes) {
+    const path = String(take.file || "");
+    if (!zip.has(path)) { missing.push(take.name || path); continue; }
+    try {
+      const blob = await zip.get(path)();
+      const made = await makeClip(blob, path.split("/").pop(), {
+        id: String(take.id || "t" + newId(11)),
+        name: String(take.name || ""),
+        // The phone keeps a take's nudge separately; here it is simply where the sound sits.
+        start_ms: Math.max(0, Math.round((take.start_ms || 0) + (take.offset_ms || 0))),
+        group: group(take.group) ? take.group : "",
+        muted: !!take.muted,
+        notes: String(take.notes || ""),
+        created_at: take.created_at,
+      });
+      state.clips = state.clips.filter((c) => c.id !== made.id);
+      state.clips.push(made);
+      audioStore.put(made.id, blob);
+      added++;
+    } catch (_) { missing.push(take.name || path); }
+  }
+  changed();
+  const note = Math.abs((manifest.video && manifest.video.duration_ms || 0) - duration() * 1000) > 500 ? " It was made for a video of a different length." : "";
+  say(`Loaded ${added} sound${added === 1 ? "" : "s"}.` + (missing.length ? ` Could not read: ${missing.map(escapeHtml).join(", ")}.` : "") + note, missing.length > 0);
+}
+
+// ------------------------------------------------------------------ drafts
 
 const draftKey = () => `foleycues:${state.file.name}:${state.file.size}`;
 function storeDraft() {
   state.dirty = true;
-  try { localStorage.setItem(draftKey(), JSON.stringify(cueFile())); } catch (_) { /* private window: no drafts */ }
+  const draft = Object.assign(cueFile(), {
+    editor: {
+      project_id: state.projectId, project_name: state.projectName, frame_base: state.frameBase,
+      clips: state.clips.map((c) => ({ id: c.id, name: c.name, file_name: c.fileName, start_ms: c.start_ms, group: c.group, muted: c.muted, notes: c.notes, created_at: c.created_at })),
+    },
+  });
+  try { localStorage.setItem(draftKey(), JSON.stringify(draft)); } catch (_) { /* private window: no drafts */ }
 }
 function changed() {
   storeDraft();
   render();
 }
-function restoreDraft() {
+async function restoreDraft() {
+  let draft;
   try {
     const text = localStorage.getItem(draftKey());
     if (!text) return false;
-    loadCueFile(JSON.parse(text));
-    return state.groups.length > 0;
+    draft = JSON.parse(text);
+    loadCueFile(draft);
   } catch (_) { return false; }
-}
-
-function save() {
-  const name = state.file.name.replace(/\.[^.]+$/, "") + ".foleycues.json";
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(cueFile(), null, 2)], { type: "application/json" }));
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  state.dirty = false;
+  const editor = draft.editor || {};
+  state.projectId = editor.project_id || null;
+  state.projectName = editor.project_name || state.projectName;
+  state.frameBase = Number.isInteger(editor.frame_base) ? editor.frame_base : 0;
+  let lost = 0;
+  for (const meta of editor.clips || []) {
+    const blob = await audioStore.get(meta.id);
+    if (!blob) { lost++; continue; }
+    try {
+      state.clips.push(await makeClip(blob, meta.file_name || "sound.wav", {
+        id: meta.id, name: meta.name || "", start_ms: meta.start_ms || 0, group: group(meta.group) ? meta.group : "",
+        muted: !!meta.muted, notes: meta.notes || "", created_at: meta.created_at,
+      }));
+    } catch (_) { lost++; }
+  }
+  if (lost) say(`${lost} sound${lost === 1 ? "" : "s"} from last time could not be restored (the browser no longer has the audio). Add ${lost === 1 ? "it" : "them"} again.`, true);
+  return state.groups.length > 0 || state.clips.length > 0;
 }
 
 // ------------------------------------------------------------------ drawing
 
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const CUE_ZONE = 82, LANE = 26, TICKS = 14, MAX_LANES = 4;
+let clipBoxes = [];   // where each sound was drawn, for clicking and dragging
+
+/** Which row each sound goes on so overlapping sounds do not hide each other. */
+function clipLanes() {
+  const ends = [], lanes = new Map();
+  for (const c of [...state.clips].sort((a, b) => a.start_ms - b.start_ms)) {
+    let lane = ends.findIndex((end) => end <= c.start_ms);
+    if (lane < 0) lane = ends.length < MAX_LANES ? ends.length : MAX_LANES - 1;
+    ends[lane] = c.start_ms + c.duration_ms;
+    lanes.set(c.id, lane);
+  }
+  return { lanes, count: ends.length };
+}
 
 function render() {
-  const box = $("groups");
   if (!state.file) return;
   const cueCount = state.groups.reduce((n, g) => n + g.cues.length, 0);
   $("save").textContent = cueCount ? `Save cues (${cueCount})` : "Save cues";
-  box.innerHTML = state.groups.map((g, gi) => {
+  $("saveProject").textContent = state.clips.length ? `Save for Blender (${state.clips.length})` : "Save for Blender";
+
+  $("groups").innerHTML = state.groups.map((g, gi) => {
     const active = g.id === state.active;
     const cues = !active ? "" : `<div class="cues">${
       g.cues.length ? g.cues.map((c, i) => {
         const sel = state.selected && state.selected.group === g.id && state.selected.index === i;
         return `<div class="cue${sel ? " selected" : ""}" data-cue="${i}">
-          <button class="when mono" data-act="go" title="Go to this cue">${fmt(c.time_ms)} <small>f${frameOfMs(c.time_ms)}</small></button>
+          <button class="when mono" data-act="go" title="Go to this cue">${fmt(c.time_ms)} <small>f${shown(frameOfMs(c.time_ms))}</small></button>
           <input type="text" data-act="label" placeholder="label (optional)" value="${escapeHtml(c.label)}" aria-label="Cue label">
           <span class="acts">
             <button class="ghost" data-act="earlier" title="One frame earlier">−1f</button>
@@ -429,25 +829,55 @@ function render() {
             <button class="ghost" data-act="remove" title="Remove this cue" aria-label="Remove cue">✕</button>
           </span></div>`;
       }).join("") : `<p class="empty">No cues yet. Park the video on the moment and press <kbd>M</kbd>.</p>`
-    }<button class="add" data-act="add">+ Cue at ${fmt(msOfFrame(frameOf(video.currentTime)))}</button></div>`;
+    }<button class="add" data-act="add">+ Cue at ${fmt(nowMs())}</button></div>`;
+    const sounds = state.clips.filter((c) => c.group === g.id).length;
     return `<div class="group${active ? " active" : ""}" data-group="${g.id}">
       <div class="gh" data-act="pick">
         <input type="color" data-act="color" value="${g.color}" title="Group colour" aria-label="Group colour">
         <input type="text" data-act="name" value="${escapeHtml(g.name)}" aria-label="Group name">
-        <span class="count">${gi < 9 ? `<kbd>${gi + 1}</kbd> ` : ""}${g.cues.length} cue${g.cues.length === 1 ? "" : "s"}</span>
+        <span class="count">${gi < 9 ? `<kbd>${gi + 1}</kbd> ` : ""}${g.cues.length} cue${g.cues.length === 1 ? "" : "s"}${sounds ? ` · ${sounds} ♪` : ""}</span>
         <button class="ghost" data-act="delgroup" title="Delete this group" aria-label="Delete group">✕</button>
       </div>${cues}</div>`;
   }).join("") || `<p class="empty">No groups. Add one to start marking.</p>`;
+
+  const options = (current) => `<option value="">No group</option>` +
+    state.groups.map((g) => `<option value="${g.id}"${g.id === current ? " selected" : ""}>${escapeHtml(g.name)}</option>`).join("");
+  $("clips").innerHTML = [...state.clips].sort((a, b) => a.start_ms - b.start_ms).map((c) => `
+    <div class="clip${c.id === state.selectedClip ? " selected" : ""}${c.muted ? " muted" : ""}" data-clip="${c.id}">
+      <div class="row">
+        <button class="when mono" data-act="go" title="Go to where this sound starts">${fmt(c.start_ms)}</button>
+        <input type="text" data-act="name" value="${escapeHtml(c.name)}" aria-label="Sound name">
+        <span class="len mono">${(c.duration_ms / 1000).toFixed(1)} s</span>
+        <button class="ghost" data-act="remove" title="Remove this sound" aria-label="Remove sound">✕</button>
+      </div>
+      <div class="row">
+        <label class="len" title="The frame this sound starts on. Type a number to move it there.">frame
+          <input type="number" class="mono" data-act="frame" step="1" value="${shown(frameOfMs(c.start_ms))}" aria-label="Start frame"></label>
+        <span class="acts">
+          <button class="ghost" data-act="earlier" title="One frame earlier">−1f</button>
+          <button class="ghost" data-act="later" title="One frame later">+1f</button>
+          <button class="ghost" data-act="here" title="Start this sound on the frame showing now">here</button>
+          <button class="ghost${c.muted ? " on" : ""}" data-act="mute" title="Mute: not heard here, and muted in Blender" aria-pressed="${c.muted}">M</button>
+        </span>
+      </div>
+      <div class="row">
+        <select data-act="group" aria-label="Event group of this sound">${options(c.group)}</select>
+      </div>
+    </div>`).join("") || `<p class="empty">No sounds placed. Park the video on a frame and press <kbd>A</kbd>, or drop sound files on this page.</p>`;
   draw();
 }
 
 function draw() {
-  const dpr = window.devicePixelRatio || 1, w = timeline.clientWidth, h = timeline.clientHeight;
+  const { lanes, count } = clipLanes();
+  const height = CUE_ZONE + count * LANE + TICKS;
+  if (timeline.style.height !== height + "px") timeline.style.height = height + "px";
+  const dpr = window.devicePixelRatio || 1, w = timeline.clientWidth, h = height;
   if (timeline.width !== Math.round(w * dpr) || timeline.height !== Math.round(h * dpr)) {
     timeline.width = Math.round(w * dpr); timeline.height = Math.round(h * dpr);
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  clipBoxes = [];
   const dur = duration();
   if (!dur) return;
   const [v0, v1] = state.view;
@@ -455,12 +885,12 @@ function draw() {
 
   if (state.peaks) {
     ctx.fillStyle = "#3a3f4a";
-    const mid = h * 0.55, n = state.peaks.length;
+    const mid = CUE_ZONE * 0.58, n = state.peaks.length;
     for (let px = 0; px < w; px++) {
       const b0 = Math.floor((v0 + (px / w) * (v1 - v0)) * n), b1 = Math.max(b0 + 1, Math.floor((v0 + ((px + 1) / w) * (v1 - v0)) * n));
       let m = 0;
       for (let b = b0; b < b1 && b < n; b++) if (state.peaks[b] > m) m = state.peaks[b];
-      const a = m * h * 0.4;
+      const a = m * CUE_ZONE * 0.38;
       ctx.fillRect(px, mid - a, 1, Math.max(1, a * 2));
     }
   }
@@ -473,6 +903,31 @@ function draw() {
     ctx.fillText(step < 1 ? t.toFixed(1) : fmt(t * 1000).slice(0, -4), x(t) + 3, h - 3);
   }
 
+  // Sounds: a block per file on the rows under the cue zone, in its group's colour.
+  ctx.font = "11px system-ui, sans-serif";
+  for (const c of state.clips) {
+    const x0 = x(c.start_ms / 1000), x1 = x((c.start_ms + c.duration_ms) / 1000);
+    if (x1 < 0 || x0 > w) continue;
+    const y = CUE_ZONE + lanes.get(c.id) * LANE + 2, bh = LANE - 4, bw = Math.max(4, x1 - x0);
+    const g = group(c.group), selected = c.id === state.selectedClip;
+    clipBoxes.push({ c, x0, x1: x0 + bw, y0: y, y1: y + bh });
+    ctx.globalAlpha = c.muted ? 0.35 : 1;
+    ctx.fillStyle = g ? g.color : "#7b8494";
+    ctx.beginPath(); ctx.roundRect(x0, y, bw, bh, 4); ctx.fill();
+    ctx.fillStyle = "rgba(0,0,0,.45)";
+    for (let px = 0; px < bw; px += 2) {
+      const a = c.peaks[Math.min(c.peaks.length - 1, Math.floor((px / bw) * c.peaks.length))] * (bh / 2 - 2);
+      ctx.fillRect(x0 + px, y + bh / 2 - a, 1, Math.max(1, a * 2));
+    }
+    if (bw > 30) {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y, bw, bh); ctx.clip();
+      ctx.fillStyle = "#0b0c0e"; ctx.fillText(c.name, x0 + 5, y + bh / 2 + 4);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    if (selected) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x0, y, bw, bh, 4); ctx.stroke(); }
+  }
+
   for (const g of state.groups) {
     const active = g.id === state.active;
     ctx.globalAlpha = active ? 1 : 0.45;
@@ -481,7 +936,7 @@ function draw() {
       const cx = x(c.time_ms / 1000);
       if (cx < -8 || cx > w + 8) return;
       const sel = state.selected && state.selected.group === g.id && state.selected.index === i;
-      ctx.fillRect(cx - (sel ? 1.5 : 1), 0, sel ? 3 : 2, h - 14);
+      ctx.fillRect(cx - (sel ? 1.5 : 1), 0, sel ? 3 : 2, h - TICKS);   // through the sound rows too, to line sounds up with cues
       ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx + 9, 0); ctx.lineTo(cx + 9, 7); ctx.lineTo(cx, 12); ctx.fill();
     });
   }
@@ -497,7 +952,7 @@ function tick() {
   const t = video.currentTime;
   // Shown per frame (the start of the frame on screen), matching what a cue placed here stores.
   $("time").textContent = fmt(msOfFrame(frameOf(t)));
-  $("frame").textContent = `frame ${frameOf(t)}`;
+  $("frame").textContent = `frame ${shown(frameOf(t))}`;
   $("play").textContent = video.paused ? "Play" : "Pause";
   // Keep the playhead in view while playing zoomed in.
   const dur = duration();
@@ -514,29 +969,57 @@ function tick() {
   if (!video.paused) requestAnimationFrame(tick);
 }
 for (const ev of ["seeked", "seeking", "pause", "loadeddata", "timeupdate"]) video.addEventListener(ev, tick);
+// However playback stops, park exactly on a frame, so the number shown is the picture shown.
+video.addEventListener("pause", () => { if (state.file && !video.seeking && !video.ended) seekFrame(frameOf(video.currentTime)); });
 video.addEventListener("play", () => requestAnimationFrame(tick));
 window.addEventListener("resize", draw);
 
 // ------------------------------------------------------------------ input
 
+/** Routes any file the user gives us - picked or dropped - to the right place. */
+async function takeFiles(files) {
+  const sounds = [];
+  for (const file of files) {
+    const name = file.name.toLowerCase();
+    try {
+      if (name.endsWith(".zip")) {
+        if (!state.file) { say("Open the video first, then load the export.", true); continue; }
+        await loadProjectZip(file);
+      } else if (name.endsWith(".json")) {
+        if (!state.file) { say("Open the video first, then load the cue file.", true); continue; }
+        const hasCues = state.groups.some((g) => g.cues.length);
+        if (hasCues && !confirm("Replace the cues you have here with the ones in that file?")) continue;
+        loadCueFile(JSON.parse(await file.text()));
+        changed();
+      } else if (file.type.startsWith("audio/") || AUDIO_EXT.test(name)) {
+        sounds.push(file);
+      } else if (file.type.startsWith("video/") || VIDEO_EXT.test(name)) {
+        if (state.dirty && state.clips.length + state.groups.reduce((n, g) => n + g.cues.length, 0) > 0 &&
+            !confirm("Open another video? What you placed stays saved in this browser for the current video.")) continue;
+        await openVideo(file);
+      } else {
+        say("Don't know what to do with " + escapeHtml(file.name) + ".", true);
+      }
+    } catch (err) { say(escapeHtml(err.message || "Could not read that file."), true); }
+  }
+  if (sounds.length) await addSounds(sounds);
+}
+
 $("openVideo").onclick = () => $("videoInput").click();
-$("videoInput").onchange = (e) => openVideo(e.target.files[0]);
-$("openCues").onclick = () => $("cueInput").click();
-$("cueInput").onchange = async (e) => {
-  const file = e.target.files[0];
-  e.target.value = "";
-  if (!file) return;
-  const hasCues = state.groups.some((g) => g.cues.length);
-  if (hasCues && !confirm("Replace the cues you have here with the ones in that file?")) return;
-  try { loadCueFile(JSON.parse(await file.text())); changed(); } catch (err) { alert(err.message || "Could not read that file."); }
-};
-$("save").onclick = save;
+$("openFile").onclick = () => $("fileInput").click();
+$("addSound").onclick = $("addSound2").onclick = () => $("soundInput").click();
+for (const id of ["videoInput", "fileInput", "soundInput"]) {
+  $(id).onchange = (e) => { const files = [...e.target.files]; e.target.value = ""; takeFiles(files); };
+}
+$("save").onclick = saveCues;
+$("saveProject").onclick = saveProject;
 $("addGroup").onclick = () => addGroup();
 $("addCue").onclick = addCueHere;
 $("play").onclick = togglePlay;
 video.onclick = togglePlay;
 $("speed").onchange = (e) => { video.playbackRate = Number(e.target.value); };
 $("fps").onchange = (e) => { setFps(Number(e.target.value)); changed(); tick(); };
+$("frameBase").onchange = (e) => { state.frameBase = Math.round(Number(e.target.value)) || 0; e.target.value = state.frameBase; changed(); tick(); };
 document.querySelectorAll("[data-step-frames]").forEach((b) => (b.onclick = () => stepFrames(Number(b.dataset.stepFrames))));
 document.querySelectorAll("[data-step-ms]").forEach((b) => (b.onclick = () => stepMsBy(Number(b.dataset.stepMs))));
 
@@ -546,10 +1029,16 @@ function togglePlay() {
 }
 function stepMsBy(ms) { video.pause(); seekFrame(frameOf(Math.max(0, video.currentTime + ms / 1000))); }
 
-const viewer = $("viewer"), drop = $("drop");
-viewer.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
-viewer.addEventListener("dragleave", () => drop.classList.remove("over"));
-viewer.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); openVideo(e.dataTransfer.files[0]); });
+// Files can be dropped anywhere on the page.
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { dragDepth++; document.body.classList.add("dragging"); } });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0; document.body.classList.remove("dragging");
+  if (e.dataTransfer && e.dataTransfer.files.length) takeFiles([...e.dataTransfer.files]);
+});
 
 $("groups").addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]"), card = e.target.closest("[data-group]");
@@ -566,17 +1055,21 @@ $("groups").addEventListener("click", (e) => {
         if (act.dataset.act === "name") document.querySelector(`[data-group="${g.id}"] [data-act=name]`).focus();
       }
       break;
-    case "delgroup":
-      if (!g.cues.length || confirm(`Delete “${g.name}” and its ${g.cues.length} cue${g.cues.length === 1 ? "" : "s"}?`)) {
+    case "delgroup": {
+      const sounds = state.clips.filter((c) => c.group === g.id).length;
+      const what = [g.cues.length ? `its ${g.cues.length} cue${g.cues.length === 1 ? "" : "s"}` : "", sounds ? `leave its ${sounds} sound${sounds === 1 ? "" : "s"} without a group` : ""].filter(Boolean);
+      if (!what.length || confirm(`Delete “${g.name}”? This will ${g.cues.length ? "delete " : ""}${what.join(" and ")}.`)) {
         state.groups = state.groups.filter((x) => x !== g);
+        for (const c of state.clips) if (c.group === g.id) c.group = "";
         if (state.active === g.id) state.active = state.groups.length ? state.groups[0].id : null;
         state.selected = null;
         changed();
       }
       e.stopPropagation();
       break;
+    }
     case "add": addCueHere(); break;
-    case "go": state.selected = { group: g.id, index: i }; video.pause(); seekMs(g.cues[i].time_ms); render(); break;
+    case "go": state.selected = { group: g.id, index: i }; state.selectedClip = null; video.pause(); seekMs(g.cues[i].time_ms); render(); break;
     case "earlier": moveCue(g, i, -1); break;
     case "later": moveCue(g, i, 1); break;
     case "remove": removeCue(g, i); break;
@@ -594,27 +1087,94 @@ $("groups").addEventListener("input", (e) => {
   storeDraft();
   draw();
 });
+// A colour picked, or a group renamed: now the lists that show them can be rebuilt.
+$("groups").addEventListener("change", (e) => { if (e.target.dataset.act === "color" || e.target.dataset.act === "name") changed(); });
 
-// Timeline: click a flag to select it, click or drag anywhere else to scrub, scroll to zoom.
+$("clips").addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]"), card = e.target.closest("[data-clip]");
+  if (!card) return;
+  const c = clip(card.dataset.clip);
+  const what = act ? act.dataset.act : "";
+  const select = () => { state.selectedClip = c.id; state.selected = null; };
+  const moved = () => { select(); video.pause(); seekMs(c.start_ms); changed(); };
+  switch (what) {
+    case "go": select(); video.pause(); seekMs(c.start_ms); render(); break;
+    case "earlier": moveClipTo(c, frameOfMs(c.start_ms) - 1); moved(); break;
+    case "later": moveClipTo(c, frameOfMs(c.start_ms) + 1); moved(); break;
+    case "here": moveClipTo(c, frameOf(video.currentTime)); select(); changed(); break;
+    case "mute": c.muted = !c.muted; changed(); scheduleClips(); break;
+    case "remove": removeClip(c); break;
+    case "name": case "frame": case "group": if (state.selectedClip !== c.id) { select(); draw(); card.classList.add("selected"); } break;
+    default: if (state.selectedClip !== c.id) { select(); render(); }
+  }
+});
+$("clips").addEventListener("input", (e) => {
+  const card = e.target.closest("[data-clip]");
+  if (!card || e.target.dataset.act !== "name") return;
+  clip(card.dataset.clip).name = e.target.value;
+  storeDraft();
+  draw();
+});
+$("clips").addEventListener("change", (e) => {
+  const card = e.target.closest("[data-clip]");
+  if (!card) return;
+  const c = clip(card.dataset.clip), act = e.target.dataset.act;
+  if (act === "frame") {
+    const typed = Math.round(Number(e.target.value));
+    if (Number.isFinite(typed)) { moveClipTo(c, typed - state.frameBase); video.pause(); seekMs(c.start_ms); }
+    changed();
+  } else if (act === "group") {
+    c.group = e.target.value;
+    changed();
+  }
+});
+
+// Timeline: drag a sound to move it, click a flag to select it, click or drag elsewhere to scrub, scroll to zoom.
 function timeAt(clientX) {
   const r = timeline.getBoundingClientRect(), [v0, v1] = state.view;
   return (v0 + (Math.min(1, Math.max(0, (clientX - r.left) / r.width))) * (v1 - v0)) * duration();
 }
+let dragging = null;   // {c, grab: seconds between the pointer and the sound's start, moved}
 timeline.addEventListener("pointerdown", (e) => {
   if (!state.file) return;
-  const r = timeline.getBoundingClientRect(), [v0, v1] = state.view, dur = duration();
-  const near = allCues().map((x) => ({ ...x, d: Math.abs(((x.c.time_ms / 1000 / dur - v0) / (v1 - v0)) * r.width - (e.clientX - r.left)) }))
-    .filter((x) => x.d <= 6).sort((a, b) => a.d - b.d)[0];
+  const r = timeline.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
   video.pause();
+  const box = clipBoxes.find((b) => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);
+  if (box) {
+    dragging = { c: box.c, grab: timeAt(e.clientX) - box.c.start_ms / 1000, moved: false };
+    state.selectedClip = box.c.id; state.selected = null;
+    timeline.setPointerCapture(e.pointerId);
+    render();
+    return;
+  }
+  const [v0, v1] = state.view, dur = duration();
+  const near = py > CUE_ZONE ? null : allCues().map((x) => ({ ...x, d: Math.abs(((x.c.time_ms / 1000 / dur - v0) / (v1 - v0)) * r.width - px) }))
+    .filter((x) => x.d <= 6).sort((a, b) => a.d - b.d)[0];
   if (near) {
-    state.active = near.g.id; state.selected = { group: near.g.id, index: near.index };
+    state.active = near.g.id; state.selected = { group: near.g.id, index: near.index }; state.selectedClip = null;
     seekMs(near.c.time_ms); render();
     return;
   }
   timeline.setPointerCapture(e.pointerId);
   seekFrame(frameOf(timeAt(e.clientX)));
 });
-timeline.addEventListener("pointermove", (e) => { if (timeline.hasPointerCapture(e.pointerId)) seekFrame(frameOf(timeAt(e.clientX))); });
+timeline.addEventListener("pointermove", (e) => {
+  if (!timeline.hasPointerCapture(e.pointerId)) return;
+  if (dragging) {
+    const before = dragging.c.start_ms;
+    moveClipTo(dragging.c, frameOf(Math.max(0, timeAt(e.clientX) - dragging.grab) + 0.5 / state.fps));
+    if (dragging.c.start_ms !== before) {
+      dragging.moved = true;
+      seekMs(dragging.c.start_ms);   // show the frame the sound now starts on
+      draw();
+    }
+  } else {
+    seekFrame(frameOf(timeAt(e.clientX)));
+  }
+});
+const endDrag = () => { if (dragging) { const moved = dragging.moved; dragging = null; if (moved) changed(); } };
+timeline.addEventListener("pointerup", endDrag);
+timeline.addEventListener("pointercancel", endDrag);
 timeline.addEventListener("wheel", (e) => {
   if (!state.file) return;
   e.preventDefault();
@@ -636,20 +1196,19 @@ window.addEventListener("keydown", (e) => {
   else if (k === "ArrowLeft") e.shiftKey ? stepMsBy(-1000) : stepFrames(-1);
   else if (k === "ArrowRight") e.shiftKey ? stepMsBy(1000) : stepFrames(1);
   else if (k === "m" || k === "M") addCueHere();
+  else if (k === "a" || k === "A") $("soundInput").click();
   else if (k === "[") jumpCue(-1);
   else if (k === "]") jumpCue(1);
+  else if (k === "Delete" && state.selectedClip && clip(state.selectedClip)) removeClip(clip(state.selectedClip));
   else if (k === "Delete" && state.selected) removeCue(group(state.selected.group), state.selected.index);
   else if (/^[1-9]$/.test(k) && state.groups[Number(k) - 1]) { state.active = state.groups[Number(k) - 1].id; state.selected = null; render(); }
   else return;
   e.preventDefault();
 });
 
-// A colour picked for a group whose card was not rebuilt on click (see "color" above).
-$("groups").addEventListener("change", (e) => { if (e.target.dataset.act === "color") changed(); });
-
 window.addEventListener("beforeunload", (e) => {
-  // Drafts are kept per video in this browser, but remind about the file the phone needs.
-  if (state.dirty && state.groups.some((g) => g.cues.length)) { e.preventDefault(); e.returnValue = ""; }
+  // Drafts are kept per video in this browser, but remind about the files other programs need.
+  if (state.dirty && (state.clips.length || state.groups.some((g) => g.cues.length))) { e.preventDefault(); e.returnValue = ""; }
 });
 </script>
 </body>

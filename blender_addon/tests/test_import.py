@@ -81,6 +81,16 @@ def test_frame_maths():
     assert f(1000, 30.0, 1) == 31.0
 
 
+def test_which_files_count_as_takes():
+    parts = foleyrec_import._take_parts
+    # The phone writes WAV or FLAC; the PC editor passes on whatever sound files were placed.
+    for name in ("takes/a.wav", "takes/a.FLAC", "takes/door slam.mp3", "takes/x.ogg", "takes/x.m4a", "takes/x.aiff"):
+        assert parts({"file": name}) == name.split("/"), name
+    # Anything else, or a path that climbs out of the export, is refused.
+    for name in ("takes/a.exe", "takes/a.blend", "../a.wav", "/abs/a.wav", "C:/a.wav", "", "takes/"):
+        assert parts({"file": name}) is None, name
+
+
 def test_speakers_from_folder(folder):
     scene = reset()
     scene.cursor.location = (1.0, 2.0, 3.0)
@@ -418,6 +428,7 @@ def main():
         zip_path = make_export(folder)
 
         test_frame_maths()
+        test_which_files_count_as_takes()
         test_speakers_from_folder(folder)
         test_reimport_updates_instead_of_duplicating(folder)
         test_zip_and_other_frame_rate(zip_path)

@@ -26,7 +26,7 @@ from bpy_extras.io_utils import ImportHelper
 bl_info = {
     "name": "FoleyRec Import",
     "author": "FoleyRec",
-    "version": (1, 4, 0),
+    "version": (1, 5, 0),
     "blender": (4, 2, 0),
     "location": "File > Import > FoleyRec, and 3D Viewport > Sidebar > FoleyRec",
     "description": "Put sounds recorded with the FoleyRec phone app on speakers at the right frame",
@@ -34,8 +34,9 @@ bl_info = {
 }
 
 MANIFEST_NAME = "foleyrec.json"
-# The app shares takes as WAV, or as FLAC when "Share as FLAC" is on. Blender reads both.
-AUDIO_EXTENSIONS = (".wav", ".flac")
+# The phone shares takes as WAV or FLAC; the PC editor passes on whatever sound files were
+# placed in it. All of these are formats Blender can load.
+AUDIO_EXTENSIONS = (".wav", ".flac", ".mp3", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".aif", ".aiff")
 SUPPORTED_VERSION = 1
 
 # Custom properties that tie a speaker / strip back to the take it came from, so a
