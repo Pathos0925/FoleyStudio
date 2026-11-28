@@ -17,12 +17,66 @@ data class Project(
     @SerialName("created_at") val createdAt: String,
     val video: VideoInfo,
     val takes: List<Take> = emptyList(),
+    /** Timing markers made in the PC cue editor (tools/cue_editor), grouped by kind of event. */
+    @SerialName("cue_groups") val cueGroups: List<CueGroup> = emptyList(),
+    /** Which cues the app shows: [CUES_ALL], [CUES_HIDDEN], or one group's id. */
+    @SerialName("cue_view") val cueView: String = CUES_ALL,
 ) {
+    /** Cues currently shown, earliest first, each with the colour of its group. */
+    fun visibleCues(): List<ShownCue> {
+        if (cueView == CUES_HIDDEN) return emptyList()
+        val groups = if (cueView == CUES_ALL) cueGroups else cueGroups.filter { it.id == cueView }
+        return groups
+            .flatMap { g -> g.cues.map { ShownCue(it.timeMs, it.label.ifBlank { g.name }, g.color) } }
+            .sortedBy { it.timeMs }
+    }
+
     companion object {
         const val FORMAT = "foleyrec"
         const val VERSION = 1
+        const val CUES_ALL = "*"
+        const val CUES_HIDDEN = ""
     }
 }
+
+/** A named set of moments in the video, e.g. "Footsteps". */
+@Serializable
+data class CueGroup(
+    val id: String,
+    val name: String,
+    /** `#RRGGBB` */
+    val color: String = "#F5A524",
+    val cues: List<Cue> = emptyList(),
+)
+
+@Serializable
+data class Cue(
+    /** Video time of the event. */
+    @SerialName("time_ms") val timeMs: Long,
+    val label: String = "",
+)
+
+data class ShownCue(val timeMs: Long, val label: String, val color: String)
+
+/** The file written by the PC cue editor (`<video>.foleycues.json`). See docs/FORMAT.md. */
+@Serializable
+data class CueFile(
+    val format: String = "",
+    val version: Int = 1,
+    val video: CueFileVideo? = null,
+    val groups: List<CueGroup> = emptyList(),
+) {
+    companion object {
+        const val FORMAT = "foleycues"
+    }
+}
+
+@Serializable
+data class CueFileVideo(
+    @SerialName("file_name") val fileName: String = "",
+    @SerialName("duration_ms") val durationMs: Long = 0,
+    val fps: Double = 0.0,
+)
 
 @Serializable
 data class VideoInfo(
@@ -54,6 +108,8 @@ data class Take(
     @SerialName("bit_depth") val bitDepth: Int = 16,
     @SerialName("created_at") val createdAt: String,
     val notes: String = "",
+    /** Silenced in the app's playback; imported into Blender as a muted speaker. */
+    val muted: Boolean = false,
 ) {
     /** Where the sound actually sits on the video timeline. */
     val placedStartMs: Long get() = (startMs + offsetMs).coerceAtLeast(0)

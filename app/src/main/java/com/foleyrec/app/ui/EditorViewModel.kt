@@ -56,6 +56,8 @@ data class EditorUi(
     val videoError: String? = null,
     /** One-shot text for a snackbar. */
     val message: String? = null,
+    /** When set, only this take is heard on playback. Not saved: it is a listening aid. */
+    val soloTakeId: String? = null,
 )
 
 /**
@@ -102,6 +104,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** While previewing a single take: where to stop and where to return to. */
     private var previewEndMs: Long? = null
     private var previewReturnMs = 0L
+    private var previewTakeId: String? = null
+
+    // Last position read from the player and when, for drawing a smooth playhead between ticks.
+    private var anchorPosMs = 0L
+    private var anchorNanos = 0L
+    private var anchorRolling = false
     private var scrubbing = false
     private var lastScrubSeekAt = 0L
     private var relinking = false
@@ -220,6 +228,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val pos = p.currentPosition.coerceAtLeast(0)
         _positionMs.value = pos
         _level.value = recorder?.peak ?: 0f
+        anchorPosMs = pos
+        anchorNanos = now
+        anchorRolling = p.isPlaying
 
         // Sync refinement: once the video is steadily rolling, each (clock, position) pair says
         // when the start position was really on screen. The median of a few is handed to the
@@ -254,10 +265,32 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // the video the moment it rolls.
         val hearTakes = (settings.playTakes || end != null) && _ui.value.rec == RecState.Idle && !scrubbing
         if (hearTakes) {
-            mixer?.update(pos, p.isPlaying, project.takes) { store.takeFile(project.id, it) }
+            mixer?.update(pos, p.isPlaying, audibleTakes(project, end != null)) { store.takeFile(project.id, it) }
         } else {
             mixer?.pauseAll()
         }
+    }
+
+    /**
+     * Takes heard on playback: the solo take if one is set, otherwise everything not muted.
+     * A take being previewed with its own play button is always heard.
+     */
+    private fun audibleTakes(project: Project, previewing: Boolean): List<Take> {
+        val solo = _ui.value.soloTakeId
+        val preview = if (previewing) previewTakeId else null
+        return project.takes.filter { it.id == preview || if (solo != null) it.id == solo else !it.muted }
+    }
+
+    /**
+     * Playhead for drawing at display-frame time [frameNanos] (a `System.nanoTime()` value).
+     * While the video rolls this runs ahead of the last tick, and a little further to cover the
+     * time a drawn frame takes to reach the screen, so moving cue markers line up with the
+     * picture instead of trailing it.
+     */
+    fun playheadAt(frameNanos: Long): Long {
+        if (!anchorRolling) return _positionMs.value
+        val ahead = (frameNanos - anchorNanos) / 1_000_000 + DISPLAY_LEAD_MS
+        return (anchorPosMs + ahead.coerceIn(0L, 250L)).coerceAtMost(_ui.value.durationMs)
     }
 
     // ---------------------------------------------------------------- transport
@@ -370,6 +403,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (busy) return
         cancelScrub()
         val start = take.placedStartMs.coerceIn(0, maxPosition())
+        previewTakeId = take.id
         previewReturnMs = start
         previewEndMs = take.placedEndMs + 150
         p.seekTo(start)
@@ -567,8 +601,74 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun toggleMute(take: Take) {
+        mutateProject { p -> p.copy(takes = p.takes.map { if (it.id == take.id) it.copy(muted = !it.muted) else it }) }
+    }
+
+    /** Solo is exclusive: soloing a take un-solos any other; tapping it again returns to the mix. */
+    fun toggleSolo(take: Take) {
+        _ui.update { it.copy(soloTakeId = if (it.soloTakeId == take.id) null else take.id) }
+    }
+
+    // ---------------------------------------------------------------- cues
+
+    fun importCues(uri: Uri) {
+        val project = _ui.value.project ?: return
+        if (busy) return
+        viewModelScope.launch {
+            try {
+                val file = store.readCues(uri)
+                val count = file.groups.sumOf { it.cues.size }
+                if (count == 0) {
+                    say("That cue file has no cues in it")
+                    return@launch
+                }
+                if (_ui.value.project?.id != project.id) return@launch
+                mutateProject { it.copy(cueGroups = file.groups, cueView = Project.CUES_ALL) }
+
+                val groups = file.groups.size
+                val summary = "Imported $count ${if (count == 1) "cue" else "cues"} in $groups ${if (groups == 1) "group" else "groups"}"
+                val length = _ui.value.durationMs
+                val latest = file.groups.flatMap { it.cues }.maxOf { it.timeMs }
+                val fileLength = file.video?.durationMs ?: 0
+                val mismatch = latest > length + 250 || (fileLength > 0 && kotlin.math.abs(fileLength - length) > 500)
+                say(if (mismatch) "$summary. They look like they were made for a different video" else summary)
+            } catch (e: Exception) {
+                say(e.message ?: "Couldn't read that file")
+            }
+        }
+    }
+
+    fun removeCues() = mutateProject { it.copy(cueGroups = emptyList(), cueView = Project.CUES_ALL) }
+
+    fun setCueView(view: String) = mutateProject { it.copy(cueView = view) }
+
+    /**
+     * Parks a little *before* the next (or previous) cue, so pressing record or play from
+     * there gives time to get ready and watch it approach.
+     */
+    fun jumpToCue(forward: Boolean) {
+        val p = player ?: return
+        val project = _ui.value.project ?: return
+        if (busy) return
+        val cues = project.visibleCues()
+        // The cue we are currently set up for sits CUE_LEAD_IN_MS ahead of the playhead.
+        val aimedAt = p.currentPosition + CUE_LEAD_IN_MS
+        val slack = (1000.0 / fps).toLong() + 1
+        val target = if (forward) cues.firstOrNull { it.timeMs > aimedAt + slack } else cues.lastOrNull { it.timeMs < aimedAt - slack }
+        if (target == null) {
+            say(if (forward) "No more cues after this" else "No cues before this")
+            return
+        }
+        cancelScrub()
+        if (p.playWhenReady) p.pause()
+        previewEndMs = null
+        seekToFrame(Timecode.frameAt((target.timeMs - CUE_LEAD_IN_MS).coerceAtLeast(0), fps))
+    }
+
     fun deleteTake(take: Take) {
         val project = _ui.value.project ?: return
+        if (_ui.value.soloTakeId == take.id) _ui.update { it.copy(soloTakeId = null) }
         mixer?.forget(take.id)
         mutateProject { p -> p.copy(takes = p.takes.filterNot { it.id == take.id }) }
         viewModelScope.launch(Dispatchers.IO) { store.takeFile(project.id, take).delete() }
@@ -647,6 +747,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val SCRUB_SEEK_INTERVAL_MS = 16L
+
+        /** How far before a cue the cue-jump buttons park the video. */
+        const val CUE_LEAD_IN_MS = 2000L
+
+        /** Roughly the time between Compose drawing a frame and it being on the glass. */
+        const val DISPLAY_LEAD_MS = 25L
         const val SAVE_FAILED = "Couldn't save the project. Is the phone's storage full?"
     }
 }

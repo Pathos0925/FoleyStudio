@@ -122,6 +122,26 @@ class ProjectStore(private val context: Context) {
     }
 
     /**
+     * Reads a cue file made by the PC cue editor. Throws with a user-facing message if the file
+     * is not one.
+     */
+    suspend fun readCues(uri: Uri): CueFile = withContext(Dispatchers.IO) {
+        val text = context.contentResolver.openInputStream(uri)?.use { input ->
+            // A cue file is a few KB; refuse to slurp something huge picked by mistake.
+            val bytes = input.readNBytesCompat(MAX_CUE_FILE_BYTES + 1)
+            require(bytes.size <= MAX_CUE_FILE_BYTES) { "That file is too big to be a cue file" }
+            bytes.toString(Charsets.UTF_8)
+        } ?: error("Couldn't read that file")
+        val file = try {
+            FoleyJson.decodeFromString(CueFile.serializer(), text)
+        } catch (_: Exception) {
+            error("That isn't a FoleyRec cue file")
+        }
+        require(file.format == CueFile.FORMAT) { "That isn't a FoleyRec cue file" }
+        file.copy(groups = cleanCueGroups(file.groups))
+    }
+
+    /**
      * Writes `<name>.foleyrec.zip` to the cache: `foleyrec.json` + `takes/` (WAV files).
      * This is what the Blender add-on imports.
      */
@@ -179,6 +199,35 @@ class ProjectStore(private val context: Context) {
         const val PROJECT_FILE = "project.json"
         const val MANIFEST_FILE = "foleyrec.json"
         const val TAKES_DIR = "takes"
+        private const val MAX_CUE_FILE_BYTES = 2 * 1024 * 1024
+        private val HEX_COLOR = Regex("#[0-9a-fA-F]{6}")
+
+        /** Normalises imported groups: unique ids, valid colours, cues sorted and non-negative. */
+        fun cleanCueGroups(groups: List<CueGroup>): List<CueGroup> {
+            val seen = HashSet<String>()
+            return groups.mapIndexed { index, g ->
+                var id = g.id.ifBlank { "group${index + 1}" }
+                if (id == Project.CUES_ALL) id = "group${index + 1}"
+                while (!seen.add(id)) id += "_"
+                g.copy(
+                    id = id,
+                    name = g.name.trim().ifBlank { "Group ${index + 1}" },
+                    color = if (HEX_COLOR.matches(g.color)) g.color else "#F5A524",
+                    cues = g.cues.filter { it.timeMs >= 0 }.sortedBy { it.timeMs },
+                )
+            }
+        }
+
+        private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            while (out.size() < limit) {
+                val n = read(buf, 0, minOf(buf.size, limit - out.size()))
+                if (n < 0) break
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
         private val TAKE_NUMBER = Regex("""take_(\d+)\.wav$""")
 
         fun now(): String = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()

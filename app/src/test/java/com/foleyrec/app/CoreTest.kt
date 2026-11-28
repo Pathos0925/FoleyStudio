@@ -1,8 +1,12 @@
 package com.foleyrec.app
 
 import com.foleyrec.app.audio.Wav
+import com.foleyrec.app.data.Cue
+import com.foleyrec.app.data.CueFile
+import com.foleyrec.app.data.CueGroup
 import com.foleyrec.app.data.FoleyJson
 import com.foleyrec.app.data.Project
+import com.foleyrec.app.data.ProjectStore
 import com.foleyrec.app.util.Timecode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -146,5 +150,76 @@ class ManifestTest {
             assertTrue("missing \"$key\"", text.contains("\"$key\""))
         }
         assertEquals(project, FoleyJson.decodeFromString(Project.serializer(), text))
+    }
+}
+
+/** The cue fixture was saved by tools/cue_editor (one label added by hand), so this checks the two agree. */
+class CueTest {
+    private val cueFixture = File("../testdata/sample_cues/clicks_24fps.foleycues.json")
+    private val projectFixture = File("../testdata/sample_export/foleyrec.json")
+
+    private fun cues() = FoleyJson.decodeFromString(CueFile.serializer(), cueFixture.readText())
+
+    @Test
+    fun readsWhatTheCueEditorWrites() {
+        val file = cues()
+        assertEquals(CueFile.FORMAT, file.format)
+        assertEquals("clicks_24fps.mp4", file.video?.fileName)
+        assertEquals(10_000L, file.video?.durationMs)
+        assertEquals(24.0, file.video!!.fps, 0.0)
+        assertEquals(listOf("Events", "Door"), file.groups.map { it.name })
+        assertEquals(listOf(1000L, 2041L), file.groups[0].cues.map { it.timeMs })
+        assertEquals("slam", file.groups[1].cues.single().label)
+        // The editor stores a cue on frame k at the same millisecond the app parks on for frame k.
+        assertEquals(Timecode.msOfFrame(49, 24.0), file.groups[0].cues[1].timeMs)
+        assertEquals(49, Timecode.frameAt(file.groups[0].cues[1].timeMs, 24.0))
+    }
+
+    @Test
+    fun choosesWhichCuesToShow() {
+        val groups = cues().groups
+        val base = FoleyJson.decodeFromString(Project.serializer(), projectFixture.readText()).copy(cueGroups = groups)
+
+        val all = base.copy(cueView = Project.CUES_ALL).visibleCues()
+        assertEquals(listOf(1000L, 2041L, 2500L), all.map { it.timeMs }) // merged across groups, in time order
+        assertEquals(listOf("Events", "Events", "slam"), all.map { it.label }) // unlabelled cues show their group's name
+        assertEquals(groups[1].color, all.last().color)
+
+        assertEquals(listOf(2500L), base.copy(cueView = groups[1].id).visibleCues().map { it.timeMs })
+        assertTrue(base.copy(cueView = Project.CUES_HIDDEN).visibleCues().isEmpty())
+    }
+
+    @Test
+    fun tidiesImportedGroups() {
+        val messy = listOf(
+            CueGroup(id = "", name = "  ", color = "red", cues = listOf(Cue(900), Cue(-5), Cue(100))),
+            CueGroup(id = "a", name = "A", color = "#00ff00"),
+            CueGroup(id = "a", name = "A again", color = "#12345"),
+            CueGroup(id = Project.CUES_ALL, name = "Star"),
+        )
+        val clean = ProjectStore.cleanCueGroups(messy)
+        assertEquals(4, clean.map { it.id }.toSet().size) // ids made unique
+        assertTrue(clean.none { it.id.isBlank() || it.id == Project.CUES_ALL }) // and never a reserved value
+        assertEquals("Group 1", clean[0].name)
+        assertEquals("#F5A524", clean[0].color) // not #RRGGBB -> default
+        assertEquals("#00ff00", clean[1].color)
+        assertEquals("#F5A524", clean[2].color)
+        assertEquals(listOf(100L, 900L), clean[0].cues.map { it.timeMs }) // sorted, negatives dropped
+    }
+
+    @Test
+    fun cuesAndMuteSurviveAProjectRoundTrip() {
+        val project = FoleyJson.decodeFromString(Project.serializer(), projectFixture.readText())
+        assertTrue(project.cueGroups.isEmpty()) // older project files simply have none
+        assertTrue(project.takes.none { it.muted })
+
+        val edited = project.copy(
+            cueGroups = cues().groups,
+            cueView = "x",
+            takes = project.takes.mapIndexed { i, t -> t.copy(muted = i == 0) },
+        )
+        val text = FoleyJson.encodeToString(Project.serializer(), edited)
+        for (key in listOf("cue_groups", "cue_view", "time_ms", "muted")) assertTrue("missing \"$key\"", text.contains("\"$key\""))
+        assertEquals(edited, FoleyJson.decodeFromString(Project.serializer(), text))
     }
 }

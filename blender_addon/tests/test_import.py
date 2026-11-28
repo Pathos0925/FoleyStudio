@@ -240,6 +240,33 @@ def test_sidebar_list_and_click(folder):
     assert scene.frame_current == 105
 
 
+def test_muted_takes_arrive_muted(folder, tmp):
+    import json
+    with open(os.path.join(folder, "foleyrec.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    manifest["takes"][1]["muted"] = True  # "Door slam" was muted in the app
+    muted_dir = os.path.join(tmp, "muted_export")
+    shutil.copytree(folder, muted_dir)
+    with open(os.path.join(muted_dir, "foleyrec.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f)
+    path = os.path.join(muted_dir, "foleyrec.json")
+
+    scene = reset()
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    assert scene.objects["Door slam"].data.muted is True
+    assert scene.objects["Footstep L"].data.muted is False
+
+    # Un-muting in Blender sticks: a re-import re-times but does not mute it again.
+    scene.objects["Door slam"].data.muted = False
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    assert scene.objects["Door slam"].data.muted is False
+
+    scene = reset()
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, target='SEQUENCER')
+    by_name = {s.name: s for s in foleyrec_import._strips_of(scene.sequence_editor)}
+    assert by_name["Door slam"].mute is True and by_name["Footstep L"].mute is False
+
+
 def test_rejects_foreign_files(tmp):
     reset()
     bogus = os.path.join(tmp, "other.json")
@@ -268,6 +295,7 @@ def main():
         test_sequencer(folder)
         test_audio_lands_at_the_recorded_time(folder, tmp)
         test_sidebar_list_and_click(folder)
+        test_muted_takes_arrive_muted(folder, tmp)
         test_rejects_foreign_files(tmp)
         print("FOLEYREC TESTS PASSED (Blender %s)" % bpy.app.version_string)
     finally:

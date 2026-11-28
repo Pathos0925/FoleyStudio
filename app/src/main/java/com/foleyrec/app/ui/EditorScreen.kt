@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -83,6 +84,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -106,7 +108,9 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.foleyrec.app.data.Project
 import com.foleyrec.app.data.Settings
+import com.foleyrec.app.data.ShownCue
 import com.foleyrec.app.data.Take
 import com.foleyrec.app.util.Timecode
 import kotlinx.coroutines.Dispatchers
@@ -155,6 +159,9 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit) {
     val relinkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.relinkVideo(uri)
     }
+    val cuePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importCues(uri)
+    }
     val saveZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { dest ->
         val zip = pendingSave
         pendingSave = null
@@ -193,10 +200,15 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit) {
         onRename = { renaming = true },
         onSettings = { showSettings = true },
         onRelink = { relinkPicker.launch(arrayOf("video/*")) },
+        // Any type: file managers disagree about what a .json file is.
+        onImportCues = { cuePicker.launch(arrayOf("*/*")) },
         onRecord = onRecordPressed,
         onEditTake = { editingTake = it },
         onDeleteTake = { deletingTake = it },
     )
+
+    // Cue markers currently on show (empty when there are none or they are switched off).
+    val cues = remember(ui.project?.cueGroups, ui.project?.cueView) { ui.project?.visibleCues().orEmpty() }
 
     Box(
         Modifier
@@ -208,7 +220,10 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit) {
             if (maxWidth > maxHeight) {
                 // Landscape: picture fills the left, everything else scrolls in a side panel.
                 Row(Modifier.fillMaxSize()) {
-                    VideoPane(vm, ui, actions, Modifier.weight(1f).fillMaxHeight())
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        VideoPane(vm, ui, actions, cues, Modifier.weight(1f).fillMaxWidth())
+                        if (cues.isNotEmpty()) CueLane(vm, ui, cues, Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    }
                     Column(Modifier.width(380.dp).fillMaxHeight()) {
                         EditorTopBar(ui, actions)
                         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -220,7 +235,9 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit) {
             } else {
                 Column(Modifier.fillMaxSize()) {
                     EditorTopBar(ui, actions)
-                    VideoPane(vm, ui, actions, Modifier.fillMaxWidth().heightIn(max = this@BoxWithConstraints.maxHeight * 0.42f))
+                    VideoPane(vm, ui, actions, cues, Modifier.fillMaxWidth().heightIn(max = this@BoxWithConstraints.maxHeight * 0.42f))
+                    // Directly under the picture, so it is in view while watching the action.
+                    if (cues.isNotEmpty()) CueLane(vm, ui, cues, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
                     Controls(vm, ui, actions)
                     HorizontalDivider()
                     LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -288,6 +305,7 @@ private class EditorActions(
     val onRename: () -> Unit,
     val onSettings: () -> Unit,
     val onRelink: () -> Unit,
+    val onImportCues: () -> Unit,
     val onRecord: () -> Unit,
     val onEditTake: (Take) -> Unit,
     val onDeleteTake: (Take) -> Unit,
@@ -324,6 +342,10 @@ private fun EditorTopBar(ui: EditorUi, actions: EditorActions) {
                         menu = false
                         actions.onSaveZip()
                     })
+                    DropdownMenuItem(text = { Text(if (ui.project?.cueGroups.isNullOrEmpty()) "Import cues…" else "Replace cues…") }, onClick = {
+                        menu = false
+                        actions.onImportCues()
+                    })
                     DropdownMenuItem(text = { Text("Settings") }, onClick = {
                         menu = false
                         actions.onSettings()
@@ -347,7 +369,7 @@ private fun EditorTopBar(ui: EditorUi, actions: EditorActions) {
 // ------------------------------------------------------------------ video
 
 @Composable
-private fun VideoPane(vm: EditorViewModel, ui: EditorUi, actions: EditorActions, modifier: Modifier = Modifier) {
+private fun VideoPane(vm: EditorViewModel, ui: EditorUi, actions: EditorActions, cues: List<ShownCue>, modifier: Modifier = Modifier) {
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         val player = vm.player
         if (player != null && ui.videoError == null) {
@@ -402,6 +424,10 @@ private fun VideoPane(vm: EditorViewModel, ui: EditorUi, actions: EditorActions,
 
             RecState.Starting, RecState.Saving -> Unit
             RecState.Idle -> Unit
+        }
+
+        if (cues.isNotEmpty() && ui.videoError == null) {
+            CueCountdown(vm, ui, cues, Modifier.align(Alignment.TopEnd).padding(10.dp))
         }
     }
 }
@@ -464,20 +490,38 @@ private fun Controls(vm: EditorViewModel, ui: EditorUi, actions: EditorActions) 
         }
 
         Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            RecordButton(ui.rec, enabled = ui.rec != RecState.Saving && (ready || !idle), onClick = actions.onRecord)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                when (ui.rec) {
-                    RecState.Idle -> "Record from here"
-                    is RecState.Countdown -> "Get ready… tap to cancel"
-                    RecState.Starting -> "Starting…"
-                    is RecState.Recording -> "Recording. Tap to stop"
-                    RecState.Saving -> "Saving…"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = if (ui.rec is RecState.Recording) RecRed else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Box(Modifier.fillMaxWidth()) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                RecordButton(ui.rec, enabled = ui.rec != RecState.Saving && (ready || !idle), onClick = actions.onRecord)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    when (ui.rec) {
+                        RecState.Idle -> "Record from here"
+                        is RecState.Countdown -> "Get ready… tap to cancel"
+                        RecState.Starting -> "Starting…"
+                        is RecState.Recording -> "Recording. Tap to stop"
+                        RecState.Saving -> "Saving…"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (ui.rec is RecState.Recording) RecRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            // Cue controls use the empty space either side of the record button.
+            val project = ui.project
+            if (project != null && project.cueGroups.isNotEmpty()) {
+                CueGroupPicker(
+                    project = project,
+                    enabled = idle,
+                    onPick = vm::setCueView,
+                    modifier = Modifier.align(Alignment.TopStart).widthIn(max = 128.dp),
+                )
+                if (project.cueView != Project.CUES_HIDDEN) {
+                    Row(Modifier.align(Alignment.TopEnd), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CueJumpButton("◀", "Go to just before the previous cue", ready) { vm.jumpToCue(forward = false) }
+                        CueJumpButton("▶", "Go to just before the next cue", ready) { vm.jumpToCue(forward = true) }
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -485,7 +529,7 @@ private fun Controls(vm: EditorViewModel, ui: EditorUi, actions: EditorActions) 
 
 @Composable
 private fun PositionReadout(vm: EditorViewModel, ui: EditorUi) {
-    val position by vm.positionMs.collectAsStateWithLifecycle()
+    val position = smoothPlayhead(vm, ui.isPlaying)
     val fps = ui.project?.video?.fps ?: 24.0
     // Parked: the frame on screen. Rolling: the frame being passed through.
     val frame = if (ui.isPlaying) Timecode.frameDuringPlayback(position, fps) else Timecode.frameAt(position, fps)
@@ -529,6 +573,8 @@ private fun Timeline(vm: EditorViewModel, ui: EditorUi, enabled: Boolean) {
     val position by vm.positionMs.collectAsStateWithLifecycle()
     val duration = ui.durationMs
     val takes = ui.project?.takes.orEmpty()
+    val solo = ui.soloTakeId
+    val cues = remember(ui.project?.cueGroups, ui.project?.cueView) { ui.project?.visibleCues().orEmpty() }
     val rec = ui.rec
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val headColor = if (enabled || rec is RecState.Recording) Color.White else MaterialTheme.colorScheme.outline
@@ -570,7 +616,12 @@ private fun Timeline(vm: EditorViewModel, ui: EditorUi, enabled: Boolean) {
         for (take in takes) {
             val x0 = x(take.placedStartMs)
             val x1 = x(take.placedEndMs)
-            drawRect(TakeTeal.copy(alpha = 0.6f), Offset(x0, top), Size((x1 - x0).coerceAtLeast(minBlock), h))
+            val silent = if (solo != null) take.id != solo else take.muted
+            drawRect(TakeTeal.copy(alpha = if (silent) 0.18f else 0.6f), Offset(x0, top), Size((x1 - x0).coerceAtLeast(minBlock), h))
+        }
+        for (cue in cues) {
+            val cx = x(cue.timeMs)
+            drawLine(cueColor(cue.color), Offset(cx, top - 5.dp.toPx()), Offset(cx, top + h * 0.35f), strokeWidth = 2.dp.toPx())
         }
         if (rec is RecState.Recording) {
             val x0 = x(rec.startMs)
@@ -592,6 +643,18 @@ private fun StepButton(label: String, description: String, enabled: Boolean, onC
         modifier = Modifier.height(44.dp).semantics { contentDescription = description },
     ) {
         Text(label, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun CueJumpButton(glyph: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier.size(width = 44.dp, height = 40.dp).semantics { contentDescription = description },
+    ) {
+        Text(glyph)
     }
 }
 
@@ -643,8 +706,12 @@ private fun LazyListScope.takeItems(vm: EditorViewModel, ui: EditorUi, actions: 
         TakeRow(
             take = take,
             enabled = idle,
+            solo = ui.soloTakeId == take.id,
+            silent = if (ui.soloTakeId != null) ui.soloTakeId != take.id else take.muted,
             onSeek = { vm.seekToTake(take) },
             onPlay = { vm.previewTake(take) },
+            onSolo = { vm.toggleSolo(take) },
+            onMute = { vm.toggleMute(take) },
             onEdit = { actions.onEditTake(take) },
             onDelete = { actions.onDeleteTake(take) },
         )
@@ -652,7 +719,21 @@ private fun LazyListScope.takeItems(vm: EditorViewModel, ui: EditorUi, actions: 
 }
 
 @Composable
-private fun TakeRow(take: Take, enabled: Boolean, onSeek: () -> Unit, onPlay: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun TakeRow(
+    take: Take,
+    enabled: Boolean,
+    solo: Boolean,
+    silent: Boolean,
+    onSeek: () -> Unit,
+    onPlay: () -> Unit,
+    onSolo: () -> Unit,
+    onMute: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    // A take that will not be heard is drawn faded, the way a muted track is in an editor.
+    val fade = if (silent) 0.45f else 1f
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(12.dp),
@@ -665,7 +746,7 @@ private fun TakeRow(take: Take, enabled: Boolean, onSeek: () -> Unit, onPlay: ()
             IconButton(onClick = onPlay, enabled = enabled) {
                 Icon(Icons.Default.PlayArrow, contentDescription = "Play ${take.name} with the video", tint = TakeTeal)
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).alpha(fade)) {
                 Text(take.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val nudge = if (take.offsetMs != 0) "  ·  ${if (take.offsetMs > 0) "+" else "−"}${kotlin.math.abs(take.offsetMs)} ms" else ""
                 Text(
@@ -686,9 +767,54 @@ private fun TakeRow(take: Take, enabled: Boolean, onSeek: () -> Unit, onPlay: ()
                     )
                 }
             }
-            IconButton(onClick = onEdit, enabled = enabled) { Icon(Icons.Default.Edit, contentDescription = "Edit ${take.name}") }
-            IconButton(onClick = onDelete, enabled = enabled) { Icon(Icons.Default.Delete, contentDescription = "Delete ${take.name}") }
+            TrackToggle("S", "Solo ${take.name}: hear only this take", on = solo, onColor = Color(0xFFF5C542), onClick = onSolo)
+            TrackToggle("M", "Mute ${take.name}", on = take.muted, onColor = RecRed, onClick = onMute)
+            Box {
+                IconButton(onClick = { menu = true }, enabled = enabled) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More for ${take.name}")
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                        onClick = {
+                            menu = false
+                            onEdit()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete") },
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                        onClick = {
+                            menu = false
+                            onDelete()
+                        },
+                    )
+                }
+            }
         }
+    }
+}
+
+/** The S / M buttons of a mixing desk: lit when engaged. Usable while the video plays. */
+@Composable
+private fun TrackToggle(letter: String, description: String, on: Boolean, onColor: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(horizontal = 3.dp)
+            .size(36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (on) onColor else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            letter,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = if (on) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

@@ -1,0 +1,37 @@
+{
+  "format": "foleycues",
+  "version": 1,
+  "video": {
+    "file_name": "clicks_24fps.mp4",
+    "duration_ms": 10000,
+    "fps": 24
+  },
+  "groups": [
+    {
+      "id": "gaisslv",
+      "name": "Events",
+      "color": "#F5A524",
+      "cues": [
+        {
+          "time_ms": 1000,
+          "label": ""
+        },
+        {
+          "time_ms": 2041,
+          "label": ""
+        }
+      ]
+    },
+    {
+      "id": "gbuk574",
+      "name": "Door",
+      "color": "#3DD6C3",
+      "cues": [
+        {
+          "time_ms": 2500,
+          "label": "slam"
+        }
+      ]
+    }
+  ]
+}

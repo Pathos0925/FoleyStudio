@@ -1,4 +1,11 @@
-# FoleyRec export format (version 1)
+# FoleyRec file formats
+
+Two files travel between the phone and the computer:
+
+- the **export** (phone to Blender): the recorded takes and where they go;
+- the **cue file** (cue editor to phone): moments in the video to aim for.
+
+# Export format (version 1)
 
 An export is a zip named `<project>.foleyrec.zip`:
 
@@ -55,6 +62,8 @@ The same layout unpacked into a folder is equally valid.
 | `id` | Stable project id. Importers use it to recognise a re-import. |
 | `name` | Project name shown in the app. |
 | `created_at` | ISO 8601, UTC. |
+| `cue_groups` | Optional. Cue groups imported into the project, same shape as `groups` in a cue file. Importers can ignore it. |
+| `cue_view` | Optional. Which cues the app was showing: `"*"` all, `""` none, or a group id. |
 
 ### `video`
 
@@ -79,6 +88,7 @@ The same layout unpacked into a folder is equally valid.
 | `offset_ms` | Manual nudge. Add it to `start_ms` when placing the sound. Positive is later. |
 | `sample_rate`, `channels`, `bit_depth` | Describe the WAV. |
 | `created_at` | ISO 8601, UTC. |
+| `muted` | Optional, default false. The take was muted in the app. The Blender add-on imports it as a muted speaker. |
 
 ## Placing a take
 
@@ -92,3 +102,41 @@ still lines up. Because `start_ms` is whole milliseconds, a result within one mi
 whole frame should be snapped to that frame.
 
 Unknown fields must be ignored, so the format can grow without breaking older readers.
+
+# Cue file (version 1)
+
+Written by the cue editor (`tools/cue_editor/index.html`) as `<video name>.foleycues.json` and
+imported in the app with **Import cues...**. It marks moments in a video that a sound should
+hit, grouped by kind of event.
+
+```json
+{
+  "format": "foleycues",
+  "version": 1,
+  "video": { "file_name": "robot_walk.mp4", "duration_ms": 10000, "fps": 24 },
+  "groups": [
+    {
+      "id": "g8k2x1",
+      "name": "Footsteps",
+      "color": "#F5A524",
+      "cues": [
+        { "time_ms": 1000, "label": "" },
+        { "time_ms": 2041, "label": "heavy" }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Always `"foleycues"`. |
+| `video` | The video the cues were made against. The app warns if its length does not match. |
+| `groups[].id` | Unique within the file. |
+| `groups[].name` | Shown in the app's group picker, and as the label of cues that have none. |
+| `groups[].color` | `#RRGGBB`, used for the group's markers. |
+| `cues[].time_ms` | Video time of the event, in whole milliseconds. |
+| `cues[].label` | Optional short text shown next to the marker. |
+
+A cue placed on frame `k` is stored as `floor(k * 1000 / fps)`, the same millisecond the app
+parks on for that frame, so both agree on which frame it is.

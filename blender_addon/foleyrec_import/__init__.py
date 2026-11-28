@@ -26,7 +26,7 @@ from bpy_extras.io_utils import ImportHelper
 bl_info = {
     "name": "FoleyRec Import",
     "author": "FoleyRec",
-    "version": (1, 1, 0),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "File > Import > FoleyRec, and 3D Viewport > Sidebar > FoleyRec",
     "description": "Put sounds recorded with the FoleyRec phone app on speakers at the right frame",
@@ -260,6 +260,8 @@ def import_speakers(context, manifest, base_dir, frame_zero, location, replace_e
             for other in list(obj.users_collection):
                 other.objects.unlink(obj)
             collection.objects.link(obj)
+            # Only on first import: after that, muting is yours to change in Blender.
+            obj.data.muted = bool(take.get("muted", False))
             created += 1
         else:
             updated += 1
@@ -333,6 +335,7 @@ def import_sequencer(context, manifest, base_dir, frame_zero, replace_existing, 
         strip = strips.new_sound(name, path, first_free + lane, start)
         strip[PROP_PROJECT] = project_id
         strip[PROP_TAKE] = take.get("id", "")
+        strip.mute = bool(take.get("muted", False))
         if pack and strip.sound.packed_file is None:
             strip.sound.pack()
         if take.get("id") in replaced:

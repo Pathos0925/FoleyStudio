@@ -20,7 +20,8 @@ frame it was performed against.
 | --- | --- | --- |
 | Android app | `app/` | Kotlin, Jetpack Compose, Media3 ExoPlayer, `AudioRecord` to WAV |
 | Blender add-on | `blender_addon/foleyrec_import/` | Extension for Blender 4.2+ (developed on 5.2) |
-| Interchange format | `docs/FORMAT.md` | `foleyrec.json` + `takes/*.wav`, zipped |
+| Cue editor | `tools/cue_editor/index.html` | One self-contained web page for the computer: mark moments in the video |
+| File formats | `docs/FORMAT.md` | Export (`foleyrec.json` + `takes/*.wav`, zipped) and cue file (`.foleycues.json`) |
 | Shared fixture | `testdata/sample_export/` | One manifest read by both the Kotlin and the Blender tests |
 
 ## Decisions and why
@@ -72,9 +73,15 @@ Done
 - [x] Export zip: share sheet or save to a folder
 - [x] Blender add-on: speakers or sequencer strips, update-in-place, pack into .blend
 - [x] Blender sidebar panel listing imported sounds: click to select and jump, play, mute
+- [x] Mute and solo per take in the app; muted takes arrive muted in Blender
+- [x] Cue editor for the computer: event groups, frame-accurate markers, waveform, save/load
+- [x] Cues in the app: import, group picker, scrolling lane under the picture, 3-2-1 ring,
+      jump to just before the previous / next cue
 - [x] Tests: timecode / WAV / manifest (JVM), add-on import and audio mixdown timing (Blender)
 
 Next, roughly in order of value
+- [ ] Add and move cues on the phone itself (today they come from the cue editor)
+- [ ] Turn Blender timeline markers into a cue file from the add-on
 - [ ] Latency calibration helper: play a click, record it, measure the offset, set the nudge
 - [ ] Zoomable timeline with take waveforms (long videos get coarse on a phone-wide bar)
 - [ ] Hear existing takes in headphones while recording a new one

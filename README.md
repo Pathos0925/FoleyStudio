@@ -7,6 +7,8 @@ the frame they belong to.
   the phone records. Every take remembers the exact video time it started at.
 - **Blender add-on** (`blender_addon/`): imports the takes as Speakers, each starting on the
   right frame.
+- **Cue editor** (`tools/cue_editor/index.html`): a page you open on the computer to mark the
+  moments that need a sound. The app then shows them coming, with a countdown.
 
 See [PLAN.md](PLAN.md) for design decisions and the roadmap, and
 [docs/FORMAT.md](docs/FORMAT.md) for the export format.
@@ -24,12 +26,43 @@ See [PLAN.md](PLAN.md) for design decisions and the roadmap, and
 5. **Share** (top right) sends a `.foleyrec.zip` to your computer by whatever you like:
    Quick Share, Drive, email, USB. "Save ZIP to…" in the menu writes it to a folder instead.
 
+**Hearing only what you want.** Each take has **S** and **M** buttons, like a mixing desk:
+**M** mutes it (remembered, and it arrives muted in Blender), **S** plays only that take
+until you tap it again. Both work while the video is playing.
+
 Settings (⋮ menu): mute the video while recording (on by default, so its sound does not bleed
 into the take; turn off with headphones), 3-second countdown, raw microphone, frame rate.
 
+### Cues: knowing when to make the sound
+
+Reacting to what you see always lands late. Cues let you see the moment coming.
+
+**1. Mark the moments on the computer.** Open `tools/cue_editor/index.html` in Chrome or Edge
+(double-click it; nothing is installed or uploaded) and drop the video on it.
+
+- Step to the exact frame with `←` `→` (hold `Shift` for a second at a time), `Space` plays.
+- `M` puts a cue on the frame you are looking at. Give it a label if you like.
+- Make a group per kind of sound (**+ Group**): footsteps, door, cloth. `1`-`9` switch groups.
+- `[` and `]` jump between cues; `-1f` / `+1f` on a cue move it; `Del` removes the selected one.
+- If the video has sound, its waveform is drawn on the timeline, which makes impacts easy to find.
+- **Save cues** downloads `<video name>.foleycues.json`. Your work is also kept in the browser
+  per video, so reopening the same video brings the cues back.
+
+**2. Send that file to the phone** along with the video (USB, Drive, Quick Share).
+
+**3. In the app**, open the project, ⋮ > **Import cues...**, and pick the file.
+
+- A lane appears under the picture. Markers slide toward the white line; the event is the
+  instant a marker touches it.
+- In the last second before each cue, a ring over the corner of the picture empties and
+  counts 3-2-1, then flashes.
+- The button left of the record button chooses which group to follow (or all, or none).
+- **◀ ▶** right of the record button park the video two seconds before the previous / next cue,
+  ready to press record and watch it arrive.
+
 ### In Blender
 
-Install once: drag `dist/foleyrec_import-1.1.0.zip` onto the Blender window, or use
+Install once: drag `dist/foleyrec_import-1.2.0.zip` onto the Blender window, or use
 **Edit > Preferences > Get Extensions > ⌄ > Install from Disk**. Installing a newer zip the
 same way replaces the old version.
 
@@ -69,6 +102,8 @@ Requirements: Android Studio (or JDK 17+ and the Android SDK), Blender 4.2+ for 
 # Blender add-on zip into dist/
 blender --command extension build --source-dir blender_addon/foleyrec_import --output-dir dist
 ```
+
+The cue editor is a single HTML file with no build step.
 
 On Windows without `java` 17+ on the PATH, point `JAVA_HOME` at Android Studio's bundled JDK
 first, e.g. `C:\Program Files\Android\Android Studio\jbr`.
