@@ -1,8 +1,11 @@
 package com.foleyrec.app.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,7 +45,10 @@ private val Colors = darkColorScheme(
 
 @Composable
 fun FoleyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Colors, content = content)
+    MaterialTheme(colorScheme = Colors) {
+        // The Surface sets the default text/icon colour; without it bare Text draws black.
+        Surface(modifier = Modifier.fillMaxSize(), color = Colors.background, contentColor = Colors.onBackground, content = content)
+    }
 }
 
 /** The two transport glyphs the core icon set lacks. */

@@ -416,7 +416,7 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
         if self.target == 'SEQUENCER':
             created, updated, missing = import_sequencer(
                 context, manifest, base_dir, self.frame_zero, self.replace_existing, self.pack)
-            what = "sequencer strips"
+            what = "sequencer strip"
         else:
             if self.location == 'CAMERA' and scene.camera:
                 location = scene.camera.matrix_world.translation.copy()
@@ -426,13 +426,13 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
                 location = scene.cursor.location.copy()
             created, updated, missing = import_speakers(
                 context, manifest, base_dir, self.frame_zero, location, self.replace_existing, self.pack)
-            what = "speakers"
+            what = "speaker"
 
         if created + updated == 0:
             self.report({'ERROR'}, "No takes could be imported (%d sound file(s) missing)" % missing)
             return {'CANCELLED'}
 
-        message = "FoleyRec: %d %s added" % (created, what)
+        message = "FoleyRec: %d %s%s added" % (created, what, "" if created == 1 else "s")
         if updated:
             message += ", %d updated" % updated
         notes = []

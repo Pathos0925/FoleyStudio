@@ -83,6 +83,24 @@ Next, roughly in order of value
 - [ ] Send straight to the computer over Wi-Fi; add-on watches a folder and auto-imports
 - [ ] Release signing and an icon pass
 
+## What has been verified
+
+On a Pixel 6a (Android 16), driven over adb with test videos that have the frame number
+burned into the picture and a click on every second in the sound:
+
+- **Frame accuracy.** After stepping, scrubbing, pausing, rotating the phone and returning
+  from the background, the frame number shown matches the frame on screen.
+- **Sync, phone only.** Recording the video's own clicks through the speaker and microphone,
+  each click landed in the take within about 1 ms of its true position in the video.
+- **Sync, whole pipeline.** That take, exported, imported into Blender 5.2 and mixed down,
+  put the clicks within about 2 ms of where they are in the video.
+- Silent 30 fps 1080p footage (the usual Blender render) loads, steps and records correctly.
+- First-run microphone permission, landscape layout, settings, take preview, export.
+
+Not measured: how the *picture* lines up with the sound on the phone's display (the test above
+is sound against sound), and other phones. Display pipelines typically add one or two
+frames; the "nudge for new takes" setting exists for that.
+
 ## Known limits
 
 - Blender starts every sound on an audio-buffer boundary. With the default mixdown

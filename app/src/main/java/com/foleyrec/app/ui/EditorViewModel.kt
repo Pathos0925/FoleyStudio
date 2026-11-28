@@ -377,6 +377,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         p.play()
     }
 
+    /**
+     * The video got a new surface (rotation, coming back from the background). The player
+     * paints a fresh surface with the *next* frame it has decoded, which is one past the frame
+     * we are parked on, and it ignores a seek to the position it is already at - so step a
+     * millisecond away and back to have the right frame drawn. (Verified on a Pixel 6a.)
+     */
+    fun onSurfaceReady() {
+        val p = player ?: return
+        if (p.playWhenReady || busy || scrubbing) return
+        val pos = p.currentPosition.coerceIn(0, maxPosition())
+        p.seekTo(if (pos > 0) pos - 1 else 1)
+        p.seekTo(pos)
+    }
+
     private fun seekToFrame(frame: Int) {
         val last = Timecode.frameDuringPlayback(maxPosition(), fps)
         seekExact(Timecode.msOfFrame(frame.coerceIn(0, last), fps))

@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -352,7 +353,18 @@ private fun VideoPane(vm: EditorViewModel, ui: EditorUi, actions: EditorActions,
         if (player != null && ui.videoError == null) {
             key(player) {
                 AndroidView(
-                    factory = { ctx -> SurfaceView(ctx).also { player.setVideoSurfaceView(it) } },
+                    factory = { ctx ->
+                        SurfaceView(ctx).also { view ->
+                            player.setVideoSurfaceView(view)
+                            // Registered after the player's own callback, so the player already
+                            // has the new surface when this runs (rotation, return from background).
+                            view.holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) = vm.onSurfaceReady()
+                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                                override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+                            })
+                        }
+                    },
                     onRelease = {
                         try {
                             player.clearVideoSurfaceView(it)
@@ -477,28 +489,34 @@ private fun PositionReadout(vm: EditorViewModel, ui: EditorUi) {
     val fps = ui.project?.video?.fps ?: 24.0
     // Parked: the frame on screen. Rolling: the frame being passed through.
     val frame = if (ui.isPlaying) Timecode.frameDuringPlayback(position, fps) else Timecode.frameAt(position, fps)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             Timecode.format(position),
             fontFamily = FontFamily.Monospace,
             fontSize = 26.sp,
             fontWeight = FontWeight.Medium,
-        )
-        Text(
-            "  / ${Timecode.format(ui.durationMs).substringBefore('.')}",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 3.dp),
+            maxLines = 1,
+            softWrap = false,
         )
         Spacer(Modifier.weight(1f))
-        Text(
-            "frame $frame  ·  ${Timecode.formatFps(fps)} fps",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 3.dp),
-        )
+        // Two short lines rather than one long one: the side panel in landscape is narrow.
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                "frame $frame",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 15.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                "${Timecode.formatFps(fps)} fps  ·  ${Timecode.format(ui.durationMs).substringBefore('.')} long",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
