@@ -126,6 +126,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         _positionMs.value = 0
         mixer = TakeMixer(getApplication())
         startPlayer(v.deviceUri)
+        startTicker()
+    }
+
+    /** ~60 Hz heartbeat: publishes the playhead, drives take playback and sync refinement. */
+    private fun startTicker() {
+        if (tickJob?.isActive == true || player == null) return
         tickJob = viewModelScope.launch {
             while (isActive) {
                 tick()
@@ -133,6 +139,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    fun onForeground() = startTicker()
 
     fun close() {
         abortRecording()
@@ -156,6 +164,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             is RecState.Countdown, RecState.Starting -> abortRecording()
             else -> pause()
         }
+        // Nothing is moving while we are hidden (a take being saved finishes on its own).
+        tickJob?.cancel()
+        tickJob = null
     }
 
     private fun startPlayer(uri: String) {

@@ -141,6 +141,7 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit) {
         onDispose { view.keepScreenOn = false }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.onBackground() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onForeground() }
 
     val busy = ui.rec != RecState.Idle
     BackHandler {
