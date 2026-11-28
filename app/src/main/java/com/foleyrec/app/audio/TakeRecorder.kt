@@ -57,6 +57,7 @@ class TakeRecorder(
     // Latest HAL timestamp: "frame N was captured at monotonic time T".
     @Volatile private var tsFrame = -1L
     @Volatile private var tsNanos = 0L
+    private var tsLocked = false // capture thread only
 
     @SuppressLint("MissingPermission") // The UI requests RECORD_AUDIO before calling start().
     fun start(pcmFile: File) {
@@ -94,9 +95,15 @@ class TakeRecorder(
                         if (n == 0) continue
                         out.write(chunk, 0, n)
                         framesRead.addAndGet(n / 2L)
-                        if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                        // Keep the timestamp nearest the mark: the latest one before it, then
+                        // the first one after. Converting the mark from a timestamp taken
+                        // minutes later would let drift between the audio clock and the system
+                        // clock leak into the trim point.
+                        if (!tsLocked && rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                            val marked = markNanos != 0L
                             tsNanos = ts.nanoTime
                             tsFrame = ts.framePosition
+                            if (marked) tsLocked = true
                         }
                         peak = peakOf(chunk, n)
                     }

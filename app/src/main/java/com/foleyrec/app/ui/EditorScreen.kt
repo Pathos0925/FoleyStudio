@@ -527,12 +527,17 @@ private fun Timeline(vm: EditorViewModel, ui: EditorUi, enabled: Boolean) {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var ms = msAt(down.position.x)
                     vm.scrubTo(ms)
-                    drag(down.id) { change ->
-                        ms = msAt(change.position.x)
-                        vm.scrubTo(ms)
-                        change.consume()
+                    try {
+                        drag(down.id) { change ->
+                            ms = msAt(change.position.x)
+                            vm.scrubTo(ms)
+                            change.consume()
+                        }
+                    } finally {
+                        // Also runs when the gesture is cut off (rotation, record pressed with
+                        // another finger), so the player never stays in scrubbing mode.
+                        vm.scrubFinished(ms)
                     }
-                    vm.scrubFinished(ms)
                 }
             },
     ) {

@@ -85,7 +85,14 @@ class MainActivity : ComponentActivity() {
         videoFrom(intent)?.let { incomingVideo = it }
     }
 
-    private fun videoFrom(intent: Intent?): Uri? = when (intent?.action) {
+    private fun videoFrom(intent: Intent?): Uri? = when {
+        // Reopened from Recents: Android replays the original intent, and that video was
+        // already imported the first time.
+        intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 -> null
+        else -> sharedVideo(intent)
+    }
+
+    private fun sharedVideo(intent: Intent): Uri? = when (intent.action) {
         Intent.ACTION_VIEW -> intent.data
         Intent.ACTION_SEND ->
             if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)

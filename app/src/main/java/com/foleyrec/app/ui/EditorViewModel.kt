@@ -104,6 +104,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var previewReturnMs = 0L
     private var scrubbing = false
     private var lastScrubSeekAt = 0L
+    private var relinking = false
 
     private val fps: Double get() = _ui.value.project?.video?.fps ?: 24.0
 
@@ -170,6 +171,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startPlayer(uri: String) {
+        cancelScrub()
         player?.release()
         val p = ExoPlayer.Builder(getApplication()).build()
         p.setSeekParameters(SeekParameters.EXACT)
@@ -228,8 +230,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (advancedMs >= 200) {
                 syncSamples += now - advancedMs * 1_000_000L
                 if (syncSamples.size >= 15) {
+                    // A position read can be a few ms stale but never ahead of the real clock,
+                    // so the truth is at the early edge; take the second-earliest to shrug off
+                    // one outlier.
                     syncSamples.sort()
-                    recorder?.refineMark(syncSamples[syncSamples.size / 2])
+                    recorder?.refineMark(syncSamples[1])
                     syncRefined = true
                 }
             }
@@ -245,9 +250,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
+        // Takes near the playhead are kept cued even while parked, so they start in step with
+        // the video the moment it rolls.
         val hearTakes = (settings.playTakes || end != null) && _ui.value.rec == RecState.Idle && !scrubbing
-        if (p.isPlaying && hearTakes) {
-            mixer?.update(pos, project.takes) { store.takeFile(project.id, it) }
+        if (hearTakes) {
+            mixer?.update(pos, p.isPlaying, project.takes) { store.takeFile(project.id, it) }
         } else {
             mixer?.pauseAll()
         }
@@ -260,6 +267,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlay() {
         val p = player ?: return
         if (busy) return
+        cancelScrub()
         if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) {
             pause()
         } else {
@@ -282,17 +290,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun stepFrames(delta: Int) {
         val p = player ?: return
         if (busy) return
+        cancelScrub()
+        // Rolling: the frame on screen is the one being passed through. Parked: the one parked on.
+        val current =
+            if (p.isPlaying) Timecode.frameDuringPlayback(p.currentPosition, fps)
+            else Timecode.frameAt(p.currentPosition, fps)
         if (p.playWhenReady) p.pause()
         previewEndMs = null
-        seekToFrame(Timecode.frameAt(p.currentPosition, fps) + delta)
+        seekToFrame(current + delta)
     }
 
     fun stepMs(deltaMs: Long) {
         val p = player ?: return
         if (busy) return
+        cancelScrub()
         previewEndMs = null
         val target = (p.currentPosition + deltaMs).coerceIn(0, maxPosition())
-        if (p.playWhenReady) p.seekTo(target) else seekToFrame(Timecode.frameAt(target, fps))
+        if (p.isPlaying) {
+            p.seekTo(target) // keep rolling from the new spot
+        } else {
+            if (p.playWhenReady) p.pause() // e.g. sitting at the end of the video
+            seekToFrame(Timecode.frameAt(target, fps))
+        }
     }
 
     /** Called continuously while the timeline is dragged. */
@@ -318,17 +337,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The drag ended (finger lifted, or the gesture was cut off): park on the exact frame. */
     fun scrubFinished(ms: Long) {
+        if (!scrubbing) return
+        cancelScrub()
+        if (!busy) seekToFrame(Timecode.frameAt(ms.coerceIn(0, maxPosition()), fps))
+    }
+
+    /**
+     * Leaves scrubbing mode without seeking. Every other way of moving the video calls this
+     * first: a player left in scrubbing mode refuses to play.
+     */
+    private fun cancelScrub() {
         if (!scrubbing) return
         scrubbing = false
         lastScrubSeekAt = 0
         player?.setScrubbingModeEnabled(false)
-        seekToFrame(Timecode.frameAt(ms.coerceIn(0, maxPosition()), fps))
     }
 
     fun seekToTake(take: Take) {
         val p = player ?: return
         if (busy) return
+        cancelScrub()
         if (p.playWhenReady) p.pause()
         previewEndMs = null
         seekExact(take.placedStartMs)
@@ -338,6 +368,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun previewTake(take: Take) {
         val p = player ?: return
         if (busy) return
+        cancelScrub()
         val start = take.placedStartMs.coerceIn(0, maxPosition())
         previewReturnMs = start
         previewEndMs = take.placedEndMs + 150
@@ -369,6 +400,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             say("Relink the video before recording")
             return
         }
+        if (relinking) {
+            say("Still opening the video")
+            return
+        }
+        cancelScrub()
         if (p.playWhenReady) pause()
         previewEndMs = null
         mixer?.pauseAll()
@@ -470,9 +506,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
             if (take != null && project != null) {
                 val updated = project.copy(takes = (project.takes + take).sortedBy { it.startMs })
-                withContext(saveDispatcher) { store.save(updated) }
                 _ui.update { it.copy(project = updated) }
-                if (problem != null) say("Recording was cut short: $problem")
+                val saved = withContext(saveDispatcher) { trySave(updated) }
+                when {
+                    !saved -> say(SAVE_FAILED)
+                    problem != null -> say("Recording was cut short: $problem")
+                }
             } else {
                 say(problem?.let { "Recording failed: $it" } ?: "Too short - nothing saved")
             }
@@ -539,14 +578,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun relinkVideo(uri: Uri) {
         val project = _ui.value.project ?: return
-        if (busy) return
+        if (busy || relinking) return
+        relinking = true
         viewModelScope.launch {
             try {
-                val updated = store.relink(project, uri)
-                _ui.update { it.copy(project = updated, durationMs = updated.video.durationMs, videoError = null) }
-                startPlayer(updated.video.deviceUri)
+                // Probing (and possibly copying) the file takes a while and takes can be edited
+                // meanwhile, so only the video part is swapped into whatever the project is by then.
+                val video = store.relinkVideo(project, uri)
+                if (_ui.value.project?.id != project.id) return@launch
+                mutateProject { it.copy(video = video.copy(fps = it.video.fps)) }
+                _ui.update { it.copy(durationMs = video.durationMs, videoError = null) }
+                startPlayer(video.deviceUri)
             } catch (e: Exception) {
                 say("Couldn't open that video: ${e.message}")
+            } finally {
+                relinking = false
             }
         }
     }
@@ -569,7 +615,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val current = _ui.value.project ?: return
         val updated = change(current)
         _ui.update { it.copy(project = updated) }
-        viewModelScope.launch(saveDispatcher) { store.save(updated) }
+        viewModelScope.launch(saveDispatcher) {
+            if (!trySave(updated)) say(SAVE_FAILED)
+        }
+    }
+
+    private fun trySave(project: Project): Boolean = try {
+        store.save(project)
+        true
+    } catch (_: Exception) {
+        false
     }
 
     fun say(text: String) = _ui.update { it.copy(message = text) }
@@ -578,5 +633,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val SCRUB_SEEK_INTERVAL_MS = 16L
+        const val SAVE_FAILED = "Couldn't save the project. Is the phone's storage full?"
     }
 }

@@ -101,24 +101,24 @@ class ProjectStore(private val context: Context) {
         }
     }
 
-    /** Points an existing project at a re-picked video (moved/deleted source). */
-    suspend fun relink(project: Project, uri: Uri): Project = withContext(Dispatchers.IO) {
+    /**
+     * Describes a re-picked video (moved/deleted source) for [project]. Does not save: the
+     * caller swaps the result into the project, which may have changed in the meantime.
+     */
+    suspend fun relinkVideo(project: Project, uri: Uri): VideoInfo = withContext(Dispatchers.IO) {
         val probe = VideoProbe.probe(context, uri)
         val videoUri = keepAccess(uri) ?: copyVideoIn(uri, dir(project.id), probe.fileName)
-        val updated = project.copy(
-            video = project.video.copy(
-                fileName = probe.fileName,
-                durationMs = probe.durationMs,
-                width = probe.width,
-                height = probe.height,
-                deviceUri = videoUri.toString(),
-            ),
+        val video = project.video.copy(
+            fileName = probe.fileName,
+            durationMs = probe.durationMs,
+            width = probe.width,
+            height = probe.height,
+            deviceUri = videoUri.toString(),
         )
-        save(updated)
-        if (project.video.deviceUri != updated.video.deviceUri) {
+        if (project.video.deviceUri != video.deviceUri) {
             releaseVideoPermission(project.video.deviceUri, exceptProjectId = project.id)
         }
-        updated
+        video
     }
 
     /**
