@@ -543,6 +543,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         offsetMs = settings.defaultOffsetMs,
                         sampleRate = rec.sampleRate,
                         createdAt = ProjectStore.now(),
+                        // Recorded while following one cue group: it belongs to that group.
+                        group = project.cueGroups.firstOrNull { it.id == project.cueView }?.id.orEmpty(),
                     )
                 }
             } catch (e: Exception) {
@@ -593,10 +595,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- project edits
 
-    fun updateTake(takeId: String, name: String, notes: String, offsetMs: Int) {
+    fun updateTake(takeId: String, name: String, notes: String, offsetMs: Int, group: String) {
         mutateProject { p ->
             p.copy(takes = p.takes.map {
-                if (it.id == takeId) it.copy(name = name.trim().ifBlank { it.name }, notes = notes.trim(), offsetMs = offsetMs) else it
+                if (it.id == takeId) it.copy(name = name.trim().ifBlank { it.name }, notes = notes.trim(), offsetMs = offsetMs, group = group) else it
             })
         }
     }

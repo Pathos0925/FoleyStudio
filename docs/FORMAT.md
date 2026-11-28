@@ -92,6 +92,7 @@ The same layout unpacked into a folder is equally valid.
 | `sample_rate`, `channels`, `bit_depth` | Describe the audio. |
 | `created_at` | ISO 8601, UTC. |
 | `muted` | Optional, default false. The take was muted in the app. The Blender add-on imports it as a muted speaker. |
+| `group` | Optional. The `id` of the cue group (in `cue_groups`) this sound belongs to, or blank. The Blender add-on parents a group's speakers under one object. |
 
 ## Placing a take
 

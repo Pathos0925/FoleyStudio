@@ -108,6 +108,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.foleyrec.app.data.CueGroup
 import com.foleyrec.app.data.Project
 import com.foleyrec.app.data.Settings
 import com.foleyrec.app.data.ShownCue
@@ -252,8 +253,9 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit) {
     editingTake?.let { take ->
         TakeDialog(
             take = take,
-            onSave = { name, notes, offset ->
-                vm.updateTake(take.id, name, notes, offset)
+            groups = ui.project?.cueGroups.orEmpty(),
+            onSave = { name, notes, offset, group ->
+                vm.updateTake(take.id, name, notes, offset, group)
                 editingTake = null
             },
             onDismiss = { editingTake = null },
@@ -705,6 +707,7 @@ private fun LazyListScope.takeItems(vm: EditorViewModel, ui: EditorUi, actions: 
     items(takes, key = { it.id }) { take ->
         TakeRow(
             take = take,
+            group = project.cueGroups.firstOrNull { it.id == take.group },
             enabled = idle,
             solo = ui.soloTakeId == take.id,
             silent = if (ui.soloTakeId != null) ui.soloTakeId != take.id else take.muted,
@@ -721,6 +724,7 @@ private fun LazyListScope.takeItems(vm: EditorViewModel, ui: EditorUi, actions: 
 @Composable
 private fun TakeRow(
     take: Take,
+    group: CueGroup?,
     enabled: Boolean,
     solo: Boolean,
     silent: Boolean,
@@ -747,7 +751,16 @@ private fun TakeRow(
                 Icon(Icons.Default.PlayArrow, contentDescription = "Play ${take.name} with the video", tint = TakeTeal)
             }
             Column(Modifier.weight(1f).alpha(fade)) {
-                Text(take.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(take.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (group != null) {
+                        // Which event group this sound belongs to.
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(cueColor(group.color)))
+                        Spacer(Modifier.width(4.dp))
+                        Text(group.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 val nudge = if (take.offsetMs != 0) "  ·  ${if (take.offsetMs > 0) "+" else "−"}${kotlin.math.abs(take.offsetMs)} ms" else ""
                 Text(
                     "${Timecode.format(take.startMs)}  ·  f${take.startFrame}  ·  ${Timecode.formatLength(take.durationMs)}$nudge",
@@ -821,7 +834,14 @@ private fun TrackToggle(letter: String, description: String, on: Boolean, onColo
 // ------------------------------------------------------------------ dialogs
 
 @Composable
-private fun TakeDialog(take: Take, onSave: (name: String, notes: String, offsetMs: Int) -> Unit, onDismiss: () -> Unit) {
+private fun TakeDialog(
+    take: Take,
+    groups: List<CueGroup>,
+    onSave: (name: String, notes: String, offsetMs: Int, group: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var group by remember { mutableStateOf(take.group.takeIf { id -> groups.any { it.id == id } }.orEmpty()) }
+    var groupMenu by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(take.name) }
     var notes by remember { mutableStateOf(take.notes) }
     var offset by remember { mutableStateOf(take.offsetMs.toString()) }
@@ -834,6 +854,44 @@ private fun TakeDialog(take: Take, onSave: (name: String, notes: String, offsetM
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                if (groups.isNotEmpty()) {
+                    val current = groups.firstOrNull { it.id == group }
+                    Column {
+                        Text("Event group", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        Box {
+                            FilledTonalButton(onClick = { groupMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                if (current != null) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(cueColor(current.color)))
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(current?.name ?: "No group", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            DropdownMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }) {
+                                DropdownMenuItem(text = { Text("No group") }, onClick = {
+                                    group = ""
+                                    groupMenu = false
+                                })
+                                for (g in groups) {
+                                    DropdownMenuItem(
+                                        text = { Text(g.name) },
+                                        leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(cueColor(g.color))) },
+                                        onClick = {
+                                            group = g.id
+                                            groupMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            "In Blender, the sounds of one group are gathered under one object you can move as a whole.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilledTonalButton(onClick = { offset = ((offsetValue ?: 0) - 10).toString() }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("−10") }
                     OutlinedTextField(
@@ -855,7 +913,7 @@ private fun TakeDialog(take: Take, onSave: (name: String, notes: String, offsetM
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && offsetValue != null, onClick = { onSave(name, notes, offsetValue ?: 0) }) { Text("Save") }
+            TextButton(enabled = name.isNotBlank() && offsetValue != null, onClick = { onSave(name, notes, offsetValue ?: 0, group) }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

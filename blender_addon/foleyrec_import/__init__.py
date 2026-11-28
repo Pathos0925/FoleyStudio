@@ -26,7 +26,7 @@ from bpy_extras.io_utils import ImportHelper
 bl_info = {
     "name": "FoleyRec Import",
     "author": "FoleyRec",
-    "version": (1, 3, 0),
+    "version": (1, 4, 0),
     "blender": (4, 2, 0),
     "location": "File > Import > FoleyRec, and 3D Viewport > Sidebar > FoleyRec",
     "description": "Put sounds recorded with the FoleyRec phone app on speakers at the right frame",
@@ -42,6 +42,8 @@ SUPPORTED_VERSION = 1
 # re-import updates it instead of adding a duplicate.
 PROP_PROJECT = "foleyrec_project"
 PROP_TAKE = "foleyrec_take"
+# On a speaker: the event group its take belongs to. On an empty: the group it stands for.
+PROP_GROUP = "foleyrec_group"
 
 
 class FoleyRecError(Exception):
@@ -208,6 +210,81 @@ def _ensure_collection(scene, project_name):
     return collection
 
 
+def _hex_color(text):
+    """'#RRGGBB' -> (r, g, b, 1.0), or None."""
+    if isinstance(text, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", text):
+        return tuple(int(text[i:i + 2], 16) / 255.0 for i in (1, 3, 5)) + (1.0,)
+    return None
+
+
+class _GroupParents:
+    """One Empty per event group, made on demand.
+
+    A group's speakers are parented to its empty: move, rotate or hide the empty and the whole
+    group follows, while every speaker keeps its own sound strip and can still be edited alone.
+    """
+
+    def __init__(self, scene, manifest, project_id, collection, location):
+        self.project_id = project_id
+        self.collection = collection
+        self.location = location
+        self.groups = {}
+        for group in manifest.get("cue_groups") or []:
+            if isinstance(group, dict) and group.get("id"):
+                self.groups[str(group["id"])] = group
+        self.empties = {}
+        for obj in scene.objects:
+            if obj.type == 'EMPTY' and obj.get(PROP_PROJECT) == project_id and PROP_GROUP in obj.keys():
+                self.empties[obj[PROP_GROUP]] = obj
+
+    def group_of(self, take):
+        """The take's group id if it names a group in this export, else ''."""
+        group_id = str(take.get("group") or "")
+        return group_id if group_id in self.groups else ""
+
+    def parent_for(self, group_id):
+        group = self.groups[group_id]
+        name = str(group.get("name") or "Group")
+        empty = self.empties.get(group_id)
+        if empty is None:
+            empty = bpy.data.objects.new(name, None)
+            empty.empty_display_type = 'SPHERE'
+            empty.empty_display_size = 0.5
+            empty.location = self.location
+            empty[PROP_PROJECT] = self.project_id
+            empty[PROP_GROUP] = group_id
+            self.collection.objects.link(empty)
+            self.empties[group_id] = empty
+        else:
+            empty.name = name  # the group may have been renamed in the cue editor
+        color = _hex_color(group.get("color"))
+        if color:
+            empty.color = color
+        return empty
+
+    def place(self, obj, take, is_new):
+        """Puts a speaker under its group's empty. Returns True if it has a group."""
+        group_id = self.group_of(take)
+        before = obj.get(PROP_GROUP, "")
+        if group_id:
+            parent = self.parent_for(group_id)
+            if is_new or before != group_id or obj.parent is None:
+                # New here, or moved to another group in the app: sit on the group's empty.
+                obj.parent = parent
+                obj.matrix_parent_inverse.identity()
+                obj.location = (0.0, 0.0, 0.0)
+            # Otherwise leave it exactly where the user put it.
+            obj[PROP_GROUP] = group_id
+            return True
+        if before:
+            # Taken out of its group in the app: let go of the parent, stay where it is.
+            world = obj.matrix_world.copy()
+            obj.parent = None
+            obj.matrix_world = world
+            del obj[PROP_GROUP]
+        return False
+
+
 def _new_speaker(context, location):
     """A speaker *with* its NLA sound strip.
 
@@ -220,12 +297,13 @@ def _new_speaker(context, location):
     return context.view_layer.objects.active
 
 
-def import_speakers(context, manifest, base_dir, frame_zero, location, replace_existing, pack):
+def import_speakers(context, manifest, base_dir, frame_zero, location, replace_existing, pack, group_by_event=True):
     """Returns ``(created, updated, missing_files)``."""
     scene = context.scene
     fps = scene_fps(scene)
     project_id = str(manifest.get("id", ""))
     collection = _ensure_collection(scene, str(manifest.get("name", "Untitled")))
+    parents = _GroupParents(scene, manifest, project_id, collection, location) if group_by_event else None
 
     existing = {}
     if replace_existing:
@@ -248,6 +326,7 @@ def import_speakers(context, manifest, base_dir, frame_zero, location, replace_e
 
         obj = existing.get(take.get("id"))
         strip = _sound_strip(obj) if obj else None
+        is_new = obj is None
         if obj is not None and strip is None:
             # The user removed the strip; rebuild the speaker where it stood.
             matrix = obj.matrix_world.copy()
@@ -277,6 +356,8 @@ def import_speakers(context, manifest, base_dir, frame_zero, location, replace_e
             obj["foleyrec_notes"] = str(take["notes"])
         _set_strip_range(strip, start, end)
         strip.name = name
+        if parents is not None:
+            parents.place(obj, take, is_new)
         touched.append(obj)
 
     for obj in context.view_layer.objects:
@@ -388,6 +469,12 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
         description="Re-time takes that were imported before instead of adding them again",
         default=True,
     )
+    group_by_event: BoolProperty(
+        name="Group by Event Group",
+        description="Put the speakers of each event group under one parent object, "
+                    "so a group can be moved or hidden as a whole. Each speaker stays editable on its own",
+        default=True,
+    )
     pack: BoolProperty(
         name="Pack Into .blend",
         description="Store the sounds inside the .blend file",
@@ -406,6 +493,7 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
         layout.prop(self, "frame_zero")
         if self.target == 'SPEAKERS':
             layout.prop(self, "location")
+            layout.prop(self, "group_by_event")
         layout.prop(self, "replace_existing")
         layout.prop(self, "pack")
 
@@ -434,7 +522,8 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
             else:
                 location = scene.cursor.location.copy()
             created, updated, missing = import_speakers(
-                context, manifest, base_dir, self.frame_zero, location, self.replace_existing, self.pack)
+                context, manifest, base_dir, self.frame_zero, location, self.replace_existing, self.pack,
+                self.group_by_event)
             what = "speaker"
 
         if created + updated == 0:
@@ -478,6 +567,25 @@ def imported_speakers(scene):
     return [(obj, strip) for _, _, obj, strip in found]
 
 
+def grouped_speakers(scene):
+    """FoleyRec speakers arranged for display: ``[(group_empty_or_None, [(object, strip), ...]), ...]``.
+
+    Groups come in the order of their earliest sound; speakers without a group come last.
+    """
+    groups = {}
+    loose = []
+    for obj, strip in imported_speakers(scene):
+        parent = obj.parent
+        if parent is not None and parent.type == 'EMPTY' and PROP_GROUP in parent.keys():
+            groups.setdefault(parent.name, (parent, []))[1].append((obj, strip))
+        else:
+            loose.append((obj, strip))
+    result = list(groups.values())  # imported_speakers is in time order, so this is too
+    if loose:
+        result.append((None, loose))
+    return result
+
+
 def imported_strips(scene):
     """FoleyRec sound strips in the scene's sequencer, earliest first."""
     editor = scene.sequence_editor
@@ -500,7 +608,7 @@ class FOLEYREC_OT_select_take(bpy.types.Operator):
 
     name: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
     kind: EnumProperty(
-        items=(('SPEAKER', "Speaker", ""), ('STRIP', "Sequencer Strip", "")),
+        items=(('SPEAKER', "Speaker", ""), ('STRIP', "Sequencer Strip", ""), ('GROUP', "Event Group", "")),
         default='SPEAKER',
         options={'HIDDEN', 'SKIP_SAVE'},
     )
@@ -509,6 +617,8 @@ class FOLEYREC_OT_select_take(bpy.types.Operator):
 
     @classmethod
     def description(cls, context, properties):
+        if properties.kind == 'GROUP':
+            return "Select this event group's parent object. Moving it moves all of the group's speakers.\nShift-click to add it to the selection"
         if properties.play:
             return "Jump to where this sound starts and play from there"
         text = "Select this sound and move the playhead to where it starts.\nShift-click to add it to the selection"
@@ -541,7 +651,7 @@ class FOLEYREC_OT_select_take(bpy.types.Operator):
         else:
             obj = scene.objects.get(self.name)
             if obj is None:
-                self.report({'WARNING'}, "That speaker is no longer in the scene")
+                self.report({'WARNING'}, "That object is no longer in the scene")
                 return {'CANCELLED'}
             view_layer = context.view_layer
             if context.mode != 'OBJECT' and bpy.ops.object.mode_set.poll():
@@ -554,6 +664,8 @@ class FOLEYREC_OT_select_take(bpy.types.Operator):
                 view_layer.objects.active = obj
             else:
                 self.report({'INFO'}, "\"%s\" is hidden, so it could not be selected" % obj.name)
+            if self.kind == 'GROUP':
+                return {'FINISHED'}  # a group has no single moment to jump to
             strip = _sound_strip(obj)
             start = strip.frame_start if strip else scene.frame_current
 
@@ -584,12 +696,28 @@ class VIEW3D_PT_foleyrec(bpy.types.Panel):
 
         if speakers:
             active = context.view_layer.objects.active
-            self._header(layout, "Speakers")
-            col = layout.column(align=True)
-            for obj, strip in speakers:
-                is_active = obj == active and obj.select_get()
-                frame = _frame_text(strip.frame_start) if strip else "-"
-                self._row(col, 'SPEAKER', obj.name, 'SPEAKER', is_active, frame, obj.data, "muted", obj.data.muted)
+            arranged = grouped_speakers(scene)
+            has_groups = any(parent is not None for parent, _ in arranged)
+            if not has_groups:
+                self._header(layout, "Speakers")
+            for parent, members in arranged:
+                if has_groups:
+                    # One box per event group, headed by the object that moves the whole group.
+                    box = layout.box()
+                    head = box.row(align=True)
+                    if parent is not None:
+                        op = head.operator(FOLEYREC_OT_select_take.bl_idname, text=parent.name, icon='EMPTY_AXIS',
+                                           depress=parent == active and parent.select_get())
+                        op.name, op.kind, op.play = parent.name, 'GROUP', False
+                    else:
+                        head.label(text="No group")
+                    col = box.column(align=True)
+                else:
+                    col = layout.column(align=True)
+                for obj, strip in members:
+                    is_active = obj == active and obj.select_get()
+                    frame = _frame_text(strip.frame_start) if strip else "-"
+                    self._row(col, 'SPEAKER', obj.name, 'SPEAKER', is_active, frame, obj.data, "muted", obj.data.muted)
 
         if strips:
             active = scene.sequence_editor.active_strip

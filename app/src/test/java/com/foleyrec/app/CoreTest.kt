@@ -218,10 +218,11 @@ class CueTest {
         val edited = project.copy(
             cueGroups = cues().groups,
             cueView = "x",
-            takes = project.takes.mapIndexed { i, t -> t.copy(muted = i == 0) },
+            takes = project.takes.mapIndexed { i, t -> t.copy(muted = i == 0, group = if (i == 0) cues().groups[0].id else "") },
         )
+        assertTrue(project.takes.all { it.group.isEmpty() }) // takes from before groups existed have none
         val text = FoleyJson.encodeToString(Project.serializer(), edited)
-        for (key in listOf("cue_groups", "cue_view", "time_ms", "muted")) assertTrue("missing \"$key\"", text.contains("\"$key\""))
+        for (key in listOf("cue_groups", "cue_view", "time_ms", "muted", "group")) assertTrue("missing \"$key\"", text.contains("\"$key\""))
         assertEquals(edited, FoleyJson.decodeFromString(Project.serializer(), text))
     }
 }

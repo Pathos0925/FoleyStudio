@@ -20,6 +20,7 @@ frame it was performed against.
 | --- | --- | --- |
 | Android app | `app/` | Kotlin, Jetpack Compose, Media3 ExoPlayer, `AudioRecord` to WAV |
 | Blender add-on | `blender_addon/foleyrec_import/` | Extension for Blender 4.2+ (developed on 5.2) |
+| Scrub video maker | `tools/make_scrub_video.py` | Frames folder or video in, all-keyframe MP4 out (needs ffmpeg) |
 | Cue editor | `tools/cue_editor/index.html` | One self-contained web page for the computer: mark moments in the video |
 | File formats | `docs/FORMAT.md` | Export (`foleyrec.json` + `takes/*.wav`, zipped) and cue file (`.foleycues.json`) |
 | Shared fixture | `testdata/sample_export/` | One manifest read by both the Kotlin and the Blender tests |
@@ -63,6 +64,17 @@ boundaries.
 through the file picker). A video handed over by "Open with"/"Share" only comes with one-shot
 access, so that one is copied into the project.
 
+**An event group is a parent, not a mix.** A Blender speaker holds one sound, so making a
+group literally one speaker would mean mixing its takes into one file and losing the ability
+to re-time a single snippet. Instead each take stays its own speaker and the group is an Empty
+they are parented to: the group can be placed in the scene as one thing, and every sound is
+still editable.
+
+**Instant scrubbing is a property of the file, not the player.** Rather than decode tricks,
+the fix is a video where every frame is a keyframe. For renders that already exist as frames
+this is one ffmpeg pass on the computer; building it on the phone at import time is possible
+later.
+
 **Speakers by default in Blender**, because that is what was asked for and they are positional.
 Sound strips in the Video Sequencer are offered as an alternative. Re-importing an updated
 export re-times the existing speakers and leaves wherever you moved them alone.
@@ -79,6 +91,9 @@ Done
 - [x] Blender add-on: speakers or sequencer strips, update-in-place, pack into .blend
 - [x] Blender sidebar panel listing imported sounds: click to select and jump, play, mute
 - [x] Mute and solo per take in the app; muted takes arrive muted in Blender
+- [x] Scrub video maker: every frame a keyframe, so stepping is immediate in both directions
+- [x] Takes belong to event groups; Blender gathers each group's speakers under one parent
+      object while keeping every take its own editable speaker
 - [x] Plain sound recorder tab: record, list, play with scrub bar, rename, share, save, delete
 - [x] FLAC as a sharing format for takes and recordings; Blender add-on reads FLAC takes
 - [x] Cue editor for the computer: event groups, frame-accurate markers, waveform, save/load
@@ -87,6 +102,7 @@ Done
 - [x] Tests: timecode / WAV / manifest (JVM), add-on import and audio mixdown timing (Blender)
 
 Next, roughly in order of value
+- [ ] Build the scrub copy on the phone at import, for videos that never touch the computer
 - [ ] Recorder: keep recording with the screen off / in the background, pause and resume
 - [ ] Add and move cues on the phone itself (today they come from the cue editor)
 - [ ] Turn Blender timeline markers into a cue file from the add-on

@@ -8,6 +8,8 @@ the frame they belong to.
 - **Blender add-on** (`blender_addon/`): imports the takes as Speakers, each starting on the
   right frame.
 - **Sound recorder**: a second tab in the app for recording a sound on its own, with no video.
+- **Scrub video maker** (`tools/make_scrub_video`): turns rendered frames into a video that
+  steps instantly in both directions.
 - **Cue editor** (`tools/cue_editor/index.html`): a page you open on the computer to mark the
   moments that need a sound. The app then shows them coming, with a countdown.
 
@@ -51,6 +53,24 @@ page, or Settings in a project) changes what is *sent*: exported takes and share
 go out as FLAC instead. FLAC is lossless, so the audio is bit-for-bit the same, and the files
 are typically a fifth to a half of the size. Blender reads both.
 
+### Instant scrubbing
+
+Ordinary video stores most frames as changes from earlier ones, so jumping to a frame means
+decoding a run of frames first. That is the lag when scrubbing, worst going backwards. A video
+in which every frame is a keyframe has no such lag.
+
+- **From rendered frames** (PNG and so on): drag the frames folder onto
+  `tools/make_scrub_video.bat`, type the frame rate, and it writes `<folder>_scrub.mp4` next to
+  the folder. Or: `python tools/make_scrub_video.py path/to/frames --fps 60`.
+- **From an existing video**: drag the video onto the same file.
+- **Straight from Blender**: in Output > Encoding set *Keyframe Interval* to 1 and
+  *Max B-frames* to 0.
+
+Use the resulting file in the app and in the cue editor. Timing is unchanged: frame N of the
+scrub video is frame N of the source, so sounds still land on the right Blender frames. The
+tool prints the number of the first frame it used; that is the value for "Video Starts at
+Frame" when importing into Blender. It scales to 720p by default (`--height 0` keeps the size).
+
 ### Cues: knowing when to make the sound
 
 Reacting to what you see always lands late. Cues let you see the moment coming.
@@ -77,10 +97,12 @@ Reacting to what you see always lands late. Cues let you see the moment coming.
 - The button left of the record button chooses which group to follow (or all, or none).
 - **◀ ▶** right of the record button park the video two seconds before the previous / next cue,
   ready to press record and watch it arrive.
+- A take recorded while one group is selected belongs to that group (shown beside its name;
+  change it with ⋮ > Edit). In Blender, each group's sounds are gathered under one object.
 
 ### In Blender
 
-Install once: drag `dist/foleyrec_import-1.3.0.zip` onto the Blender window, or use
+Install once: drag `dist/foleyrec_import-1.4.0.zip` onto the Blender window, or use
 **Edit > Preferences > Get Extensions > ⌄ > Install from Disk**. Installing a newer zip the
 same way replaces the old version.
 
@@ -91,6 +113,7 @@ Then **File > Import > FoleyRec (.zip, .json)** and pick the zip from the phone.
 | Add As | **Speakers** (one per take, timed by an NLA sound strip) or **Sequencer Strips** |
 | Video Starts at Frame | The scene frame showing the video's first frame. Defaults to the scene's start frame. |
 | Place Speakers At | 3D cursor, active camera, or world origin |
+| Group by Event Group | Each event group gets one parent object (an Empty named after the group) with its speakers underneath. Move, rotate or hide the parent and the group follows; every speaker is still its own sound with its own strip |
 | Update Existing | Importing again re-times takes already in the scene instead of duplicating them |
 | Pack Into .blend | Store the sounds inside the .blend |
 
@@ -101,7 +124,8 @@ If the .blend is saved, the sounds are unpacked to `foleyrec/<project>/` beside 
 next to the zip.
 
 **Sidebar panel.** In the 3D Viewport press `N` and open the **FoleyRec** tab for a list of
-the imported sounds in time order, with the frame each one starts on.
+the imported sounds in time order, with the frame each one starts on. Sounds are boxed by
+event group; clicking a group's name selects its parent object.
 
 - Click a name to select that speaker and move the playhead to where the sound starts.
   Shift-click adds to the selection.

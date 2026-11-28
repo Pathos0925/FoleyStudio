@@ -309,6 +309,93 @@ def test_flac_takes(folder, tmp):
     assert second is not None and abs(second - 4.335) < 0.001, second
 
 
+def test_event_groups_become_parents(folder, tmp):
+    import json
+    with open(os.path.join(folder, "foleyrec.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    manifest["cue_groups"] = [
+        {"id": "g1", "name": "Footsteps", "color": "#F5A524", "cues": [{"time_ms": 1000, "label": ""}]},
+        {"id": "g2", "name": "Doors", "color": "#3DD6C3", "cues": []},
+    ]
+    manifest["takes"][0]["group"] = "g1"       # Footstep L belongs to Footsteps
+    manifest["takes"][1]["group"] = "gone"     # Door slam names a group that is not in the file
+    group_dir = os.path.join(tmp, "group_export")
+    shutil.copytree(folder, group_dir)
+    path = os.path.join(group_dir, "foleyrec.json")
+
+    def save():
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f)
+
+    save()
+    scene = reset()
+    scene.cursor.location = (1.0, 2.0, 3.0)
+    assert bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1) == {'FINISHED'}
+    bpy.context.view_layer.update()
+
+    group = scene.objects["Footsteps"]
+    step = scene.objects["Footstep L"]
+    door = scene.objects["Door slam"]
+    assert group.type == 'EMPTY' and group["foleyrec_group"] == "g1"
+    assert "Doors" not in scene.objects, "a group with no sounds gets no object"
+    assert step.parent == group and door.parent is None, "unknown group -> left on its own"
+    assert tuple(round(v, 4) for v in step.matrix_world.translation) == (1.0, 2.0, 3.0)
+    assert tuple(round(v, 3) for v in group.color[:3]) == (0.961, 0.647, 0.141)
+    assert [c.name for c in group.users_collection] == ["FoleyRec: robot_walk"]
+
+    # Each speaker is still its own sound with its own strip - nothing was mixed together.
+    assert close(strip_of(step).frame_start, 25.0)
+    assert os.path.basename(step.data.sound.filepath) == "take_001.wav"
+
+    # Moving the group moves its speakers; a speaker can also be placed within the group.
+    group.location = (10.0, 0.0, 0.0)
+    step.location = (0.0, 5.0, 0.0)
+    bpy.context.view_layer.update()
+    assert tuple(round(v, 4) for v in step.matrix_world.translation) == (10.0, 5.0, 0.0)
+
+    # The panel lists the group first, then what has no group.
+    arranged = foleyrec_import.grouped_speakers(scene)
+    assert [(p.name if p else None, [o.name for o, _ in members]) for p, members in arranged] == \
+        [("Footsteps", ["Footstep L"]), (None, ["Door slam"])]
+    assert bpy.ops.foleyrec.select_take(name="Footsteps", kind='GROUP') == {'FINISHED'}
+    assert bpy.context.view_layer.objects.active == group
+
+    # Re-import: nothing duplicated, placements kept, a renamed group is renamed.
+    manifest["cue_groups"][0]["name"] = "Steps"
+    save()
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    bpy.context.view_layer.update()
+    assert len([o for o in scene.objects if o.type == 'EMPTY']) == 1
+    assert group.name == "Steps"
+    assert tuple(round(v, 4) for v in step.location) == (0.0, 5.0, 0.0)
+    assert tuple(round(v, 4) for v in group.location) == (10.0, 0.0, 0.0)
+
+    # Moved to another group in the app: it goes under that group's object.
+    manifest["takes"][0]["group"] = "g2"
+    save()
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    bpy.context.view_layer.update()
+    doors = scene.objects["Doors"]
+    assert step.parent == doors and tuple(round(v, 4) for v in step.location) == (0.0, 0.0, 0.0)
+
+    # Taken out of its group: freed, and it stays where it was.
+    where = tuple(round(v, 4) for v in step.matrix_world.translation)
+    manifest["takes"][0]["group"] = ""
+    save()
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    bpy.context.view_layer.update()
+    assert step.parent is None and "foleyrec_group" not in step.keys()
+    assert tuple(round(v, 4) for v in step.matrix_world.translation) == where
+
+    # Grouping can be switched off.
+    manifest["takes"][0]["group"] = "g1"
+    save()
+    scene = reset()
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, group_by_event=False)
+    assert not [o for o in scene.objects if o.type == 'EMPTY']
+    assert scene.objects["Footstep L"].parent is None
+
+
 def test_rejects_foreign_files(tmp):
     reset()
     bogus = os.path.join(tmp, "other.json")
@@ -339,6 +426,7 @@ def main():
         test_sidebar_list_and_click(folder)
         test_muted_takes_arrive_muted(folder, tmp)
         test_flac_takes(folder, tmp)
+        test_event_groups_become_parents(folder, tmp)
         test_rejects_foreign_files(tmp)
         print("FOLEYREC TESTS PASSED (Blender %s)" % bpy.app.version_string)
     finally:

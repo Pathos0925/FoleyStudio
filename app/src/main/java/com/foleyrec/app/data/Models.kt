@@ -110,6 +110,11 @@ data class Take(
     val notes: String = "",
     /** Silenced in the app's playback; imported into Blender as a muted speaker. */
     val muted: Boolean = false,
+    /**
+     * Id of the [CueGroup] this sound belongs to, or blank. Set from the group being followed
+     * when it was recorded; in Blender, a group's takes are gathered under one parent object.
+     */
+    val group: String = "",
 ) {
     /** Where the sound actually sits on the video timeline. */
     val placedStartMs: Long get() = (startMs + offsetMs).coerceAtLeast(0)
