@@ -1,0 +1,462 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""FoleyRec Import.
+
+Reads an export from the FoleyRec phone app (a ``.foleyrec.zip``, or an unpacked
+``foleyrec.json`` next to its ``takes/`` folder) and puts every recorded take into the scene
+at the frame it was recorded against - by default as a Speaker object with a sound strip in
+the NLA, optionally as sound strips in the Video Sequencer.
+
+The manifest format is documented in ``docs/FORMAT.md`` of the FoleyRec repository.
+"""
+
+import json
+import os
+import re
+import zipfile
+
+import bpy
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
+from bpy_extras.io_utils import ImportHelper
+
+# Lets the folder also be installed as a legacy add-on; ignored when blender_manifest.toml is used.
+bl_info = {
+    "name": "FoleyRec Import",
+    "author": "FoleyRec",
+    "version": (1, 0, 0),
+    "blender": (4, 2, 0),
+    "location": "File > Import > FoleyRec",
+    "description": "Put sounds recorded with the FoleyRec phone app on speakers at the right frame",
+    "category": "Import-Export",
+}
+
+MANIFEST_NAME = "foleyrec.json"
+SUPPORTED_VERSION = 1
+
+# Custom properties that tie a speaker / strip back to the take it came from, so a
+# re-import updates it instead of adding a duplicate.
+PROP_PROJECT = "foleyrec_project"
+PROP_TAKE = "foleyrec_take"
+
+
+class FoleyRecError(Exception):
+    """A problem with the export that the user should be told about."""
+
+
+# --------------------------------------------------------------------------- reading
+
+
+def _safe_name(name):
+    cleaned = re.sub(r"[^\w\-. ]+", "_", name).strip(". ")
+    return cleaned or "foleyrec"
+
+
+def _check_manifest(manifest):
+    if not isinstance(manifest, dict) or manifest.get("format") != "foleyrec":
+        raise FoleyRecError("This is not a FoleyRec export (no \"format\": \"foleyrec\")")
+    if not isinstance(manifest.get("takes"), list):
+        raise FoleyRecError("The FoleyRec export has no list of takes")
+    return manifest
+
+
+def _take_parts(take):
+    """Path components of a take's file, or None if the path is unusable or unsafe."""
+    rel = str(take.get("file", "")).replace("\\", "/")
+    parts = [p for p in rel.split("/") if p]
+    if not parts or rel.startswith("/") or ":" in rel or any(p == ".." for p in parts):
+        return None
+    if not parts[-1].lower().endswith(".wav"):
+        return None
+    return parts
+
+
+def _extract_zip(zip_path, blend_dir):
+    """Unpacks manifest + WAVs and returns (manifest, folder).
+
+    Sounds are kept with the .blend when there is one (``//foleyrec/<project>/``), otherwise
+    next to the zip.
+    """
+    try:
+        archive = zipfile.ZipFile(zip_path)
+    except (zipfile.BadZipFile, OSError) as ex:
+        raise FoleyRecError("Could not open the zip: %s" % ex)
+
+    with archive:
+        try:
+            manifest = _check_manifest(json.loads(archive.read(MANIFEST_NAME).decode("utf-8")))
+        except KeyError:
+            raise FoleyRecError("The zip has no %s - is it a FoleyRec export?" % MANIFEST_NAME)
+        except ValueError as ex:
+            raise FoleyRecError("%s in the zip is not valid JSON: %s" % (MANIFEST_NAME, ex))
+
+        if blend_dir:
+            folder = os.path.join(blend_dir, "foleyrec", _safe_name(str(manifest.get("name", ""))))
+        else:
+            stem = os.path.basename(zip_path)
+            stem = stem[:-4] if stem.lower().endswith(".zip") else stem + "_files"
+            folder = os.path.join(os.path.dirname(zip_path), stem)
+        os.makedirs(folder, exist_ok=True)
+
+        with open(os.path.join(folder, MANIFEST_NAME), "wb") as out:
+            out.write(archive.read(MANIFEST_NAME))
+
+        names = set(archive.namelist())
+        for take in manifest["takes"]:
+            parts = _take_parts(take)
+            member = "/".join(parts) if parts else None
+            if member is None or member not in names:
+                continue
+            dest = os.path.join(folder, *parts)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as out:
+                out.write(archive.read(member))
+
+    return manifest, folder
+
+
+def load_export(path, blend_dir=""):
+    """Returns ``(manifest, base_dir)`` for a .zip, a foleyrec.json, or a folder containing one."""
+    path = os.path.abspath(path)
+    if os.path.isdir(path):
+        path = os.path.join(path, MANIFEST_NAME)
+    if not os.path.isfile(path):
+        raise FoleyRecError("File not found: %s" % path)
+    if zipfile.is_zipfile(path):
+        return _extract_zip(path, blend_dir)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (OSError, ValueError) as ex:
+        raise FoleyRecError("Could not read %s: %s" % (os.path.basename(path), ex))
+    return _check_manifest(manifest), os.path.dirname(path)
+
+
+# --------------------------------------------------------------------------- timing
+
+
+def scene_fps(scene):
+    return scene.render.fps / scene.render.fps_base
+
+
+def take_start_ms(take):
+    """Where the sound begins on the video timeline, including the take's manual nudge."""
+    return max(0.0, float(take.get("start_ms", 0)) + float(take.get("offset_ms", 0)))
+
+
+def frame_for(ms, fps, frame_zero):
+    """Scene frame for a video time.
+
+    Placement goes by *time*, so it is right even when the scene's frame rate differs from the
+    video's. The manifest stores whole milliseconds; a result within that rounding of a whole
+    frame is snapped to it so strips recorded on a frame land exactly on that frame.
+    """
+    exact = ms * fps / 1000.0
+    nearest = round(exact)
+    if abs(exact - nearest) <= fps / 1000.0 + 1e-9:
+        exact = float(nearest)
+    return frame_zero + exact
+
+
+# --------------------------------------------------------------------------- speakers
+
+
+def _sound_strip(obj):
+    anim = obj.animation_data
+    if anim:
+        for track in anim.nla_tracks:
+            for strip in track.strips:
+                if strip.type == 'SOUND':
+                    return strip
+    return None
+
+
+def _set_strip_range(strip, start, end):
+    # Never let start pass end on the way: order the two writes by direction of travel.
+    if start >= strip.frame_end:
+        strip.frame_end = end
+        strip.frame_start = start
+    else:
+        strip.frame_start = start
+        strip.frame_end = end
+
+
+def _load_sound(path, pack):
+    sound = bpy.data.sounds.load(path, check_existing=True)
+    if pack and sound.packed_file is None:
+        sound.pack()
+    elif bpy.data.is_saved:
+        try:
+            sound.filepath = bpy.path.relpath(path)
+        except ValueError:
+            pass  # different drive: keep the absolute path
+    return sound
+
+
+def _ensure_collection(scene, project_name):
+    """The collection new speakers go into, linked into the scene if it is not already."""
+    name = "FoleyRec: %s" % project_name
+    collection = bpy.data.collections.get(name)
+    if collection is None:
+        collection = bpy.data.collections.new(name)
+    if collection not in scene.collection.children_recursive:
+        scene.collection.children.link(collection)
+    return collection
+
+
+def _new_speaker(context, location):
+    """A speaker *with* its NLA sound strip.
+
+    The operator is used on purpose: sound strips cannot be created through the data API,
+    and ``speaker_add`` makes the track and strip for us.
+    """
+    if context.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.ops.object.speaker_add(location=location)
+    return context.view_layer.objects.active
+
+
+def import_speakers(context, manifest, base_dir, frame_zero, location, replace_existing, pack):
+    """Returns ``(created, updated, missing_files)``."""
+    scene = context.scene
+    fps = scene_fps(scene)
+    project_id = str(manifest.get("id", ""))
+    collection = _ensure_collection(scene, str(manifest.get("name", "Untitled")))
+
+    existing = {}
+    if replace_existing:
+        for obj in scene.objects:
+            if obj.type == 'SPEAKER' and obj.get(PROP_PROJECT) == project_id:
+                existing[obj.get(PROP_TAKE)] = obj
+
+    created = updated = missing = 0
+    touched = []
+    for take in manifest["takes"]:
+        parts = _take_parts(take)
+        path = os.path.join(base_dir, *parts) if parts else ""
+        if not path or not os.path.isfile(path):
+            missing += 1
+            continue
+
+        start = frame_for(take_start_ms(take), fps, frame_zero)
+        end = start + max(1.0, float(take.get("duration_ms", 0)) * fps / 1000.0)
+        name = str(take.get("name") or os.path.splitext(parts[-1])[0])
+
+        obj = existing.get(take.get("id"))
+        strip = _sound_strip(obj) if obj else None
+        if obj is not None and strip is None:
+            # The user removed the strip; rebuild the speaker where it stood.
+            matrix = obj.matrix_world.copy()
+            bpy.data.objects.remove(obj)
+            obj = _new_speaker(context, location)
+            obj.matrix_world = matrix
+            strip = _sound_strip(obj)
+            updated += 1
+        elif obj is None:
+            obj = _new_speaker(context, location)
+            strip = _sound_strip(obj)
+            for other in list(obj.users_collection):
+                other.objects.unlink(obj)
+            collection.objects.link(obj)
+            created += 1
+        else:
+            updated += 1
+
+        obj.name = name
+        obj.data.name = name
+        obj.data.sound = _load_sound(path, pack)
+        obj[PROP_PROJECT] = project_id
+        obj[PROP_TAKE] = take.get("id", "")
+        if take.get("notes"):
+            obj["foleyrec_notes"] = str(take["notes"])
+        _set_strip_range(strip, start, end)
+        strip.name = name
+        touched.append(obj)
+
+    for obj in context.view_layer.objects:
+        obj.select_set(False)
+    for obj in touched:
+        if obj.name in context.view_layer.objects:
+            obj.select_set(True)
+    if touched and touched[-1].name in context.view_layer.objects:
+        context.view_layer.objects.active = touched[-1]
+    return created, updated, missing
+
+
+# --------------------------------------------------------------------------- sequencer
+
+
+def _strips_of(editor):
+    # Renamed from "sequences" in Blender 5.0.
+    return editor.strips if hasattr(editor, "strips") else editor.sequences
+
+
+def import_sequencer(context, manifest, base_dir, frame_zero, replace_existing, pack):
+    """Returns ``(created, updated, missing_files)``. Sequencer strips sit on whole frames."""
+    scene = context.scene
+    fps = scene_fps(scene)
+    project_id = str(manifest.get("id", ""))
+    editor = scene.sequence_editor or scene.sequence_editor_create()
+    strips = _strips_of(editor)
+
+    replaced = set()
+    if replace_existing:
+        for strip in list(strips):
+            if strip.type == 'SOUND' and strip.get(PROP_PROJECT) == project_id:
+                replaced.add(strip.get(PROP_TAKE))
+                strips.remove(strip)
+
+    first_free = max((s.channel for s in strips), default=0) + 1
+    lanes = []  # end frame of the last strip placed in each of our channels
+
+    created = updated = missing = 0
+    for take in sorted(manifest["takes"], key=take_start_ms):
+        parts = _take_parts(take)
+        path = os.path.join(base_dir, *parts) if parts else ""
+        if not path or not os.path.isfile(path):
+            missing += 1
+            continue
+
+        start = int(round(frame_for(take_start_ms(take), fps, frame_zero)))
+        length = max(1.0, float(take.get("duration_ms", 0)) * fps / 1000.0)
+        for lane, lane_end in enumerate(lanes):
+            if lane_end <= start:
+                break
+        else:
+            lane = len(lanes)
+            lanes.append(0)
+        lanes[lane] = start + length
+
+        name = str(take.get("name") or os.path.splitext(parts[-1])[0])
+        strip = strips.new_sound(name, path, first_free + lane, start)
+        strip[PROP_PROJECT] = project_id
+        strip[PROP_TAKE] = take.get("id", "")
+        if pack and strip.sound.packed_file is None:
+            strip.sound.pack()
+        if take.get("id") in replaced:
+            updated += 1
+        else:
+            created += 1
+    return created, updated, missing
+
+
+# --------------------------------------------------------------------------- operator
+
+
+class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
+    """Import sounds recorded with the FoleyRec phone app at the frames they were recorded against"""
+
+    bl_idname = "import_scene.foleyrec"
+    bl_label = "Import FoleyRec"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    filename_ext = ".zip"
+    filter_glob: StringProperty(default="*.zip;*.json", options={'HIDDEN'})
+
+    target: EnumProperty(
+        name="Add As",
+        items=(
+            ('SPEAKERS', "Speakers", "One Speaker object per take, timed with an NLA sound strip"),
+            ('SEQUENCER', "Sequencer Strips", "Sound strips in this scene's Video Sequencer"),
+        ),
+        default='SPEAKERS',
+    )
+    frame_zero: IntProperty(
+        name="Video Starts at Frame",
+        description="Scene frame that shows the first frame of the video you recorded against",
+        default=1,
+    )
+    location: EnumProperty(
+        name="Place Speakers At",
+        description="Speakers are 3D sound sources: the further from the camera, the quieter",
+        items=(
+            ('CURSOR', "3D Cursor", "At the 3D cursor"),
+            ('CAMERA', "Active Camera", "At the scene camera, so the sound plays at full volume"),
+            ('ORIGIN', "World Origin", "At the center of the world"),
+        ),
+        default='CURSOR',
+    )
+    replace_existing: BoolProperty(
+        name="Update Existing",
+        description="Re-time takes that were imported before instead of adding them again",
+        default=True,
+    )
+    pack: BoolProperty(
+        name="Pack Into .blend",
+        description="Store the sounds inside the .blend file",
+        default=False,
+    )
+
+    def invoke(self, context, event):
+        self.frame_zero = context.scene.frame_start
+        return super().invoke(context, event)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.prop(self, "target")
+        layout.prop(self, "frame_zero")
+        if self.target == 'SPEAKERS':
+            layout.prop(self, "location")
+        layout.prop(self, "replace_existing")
+        layout.prop(self, "pack")
+
+    def execute(self, context):
+        scene = context.scene
+        blend_dir = os.path.dirname(bpy.data.filepath) if bpy.data.is_saved else ""
+        try:
+            manifest, base_dir = load_export(self.filepath, blend_dir)
+        except FoleyRecError as ex:
+            self.report({'ERROR'}, str(ex))
+            return {'CANCELLED'}
+
+        version = manifest.get("version", 1)
+        if isinstance(version, int) and version > SUPPORTED_VERSION:
+            self.report({'WARNING'}, "This export is from a newer FoleyRec; update the add-on if something looks off")
+
+        if self.target == 'SEQUENCER':
+            created, updated, missing = import_sequencer(
+                context, manifest, base_dir, self.frame_zero, self.replace_existing, self.pack)
+            what = "sequencer strips"
+        else:
+            if self.location == 'CAMERA' and scene.camera:
+                location = scene.camera.matrix_world.translation.copy()
+            elif self.location == 'ORIGIN':
+                location = (0.0, 0.0, 0.0)
+            else:
+                location = scene.cursor.location.copy()
+            created, updated, missing = import_speakers(
+                context, manifest, base_dir, self.frame_zero, location, self.replace_existing, self.pack)
+            what = "speakers"
+
+        if created + updated == 0:
+            self.report({'ERROR'}, "No takes could be imported (%d sound file(s) missing)" % missing)
+            return {'CANCELLED'}
+
+        message = "FoleyRec: %d %s added" % (created, what)
+        if updated:
+            message += ", %d updated" % updated
+        notes = []
+        if missing:
+            notes.append("%d sound file(s) missing" % missing)
+        video_fps = (manifest.get("video") or {}).get("fps")
+        if isinstance(video_fps, (int, float)) and abs(video_fps - scene_fps(scene)) > 0.01:
+            notes.append("video is %g fps, scene is %g fps (placed by time)" % (video_fps, scene_fps(scene)))
+        if notes:
+            self.report({'WARNING'}, message + " - " + "; ".join(notes))
+        else:
+            self.report({'INFO'}, message)
+        return {'FINISHED'}
+
+
+def _menu_import(self, context):
+    self.layout.operator(IMPORT_SCENE_OT_foleyrec.bl_idname, text="FoleyRec (.zip, .json)")
+
+
+def register():
+    bpy.utils.register_class(IMPORT_SCENE_OT_foleyrec)
+    bpy.types.TOPBAR_MT_file_import.append(_menu_import)
+
+
+def unregister():
+    bpy.types.TOPBAR_MT_file_import.remove(_menu_import)
+    bpy.utils.unregister_class(IMPORT_SCENE_OT_foleyrec)

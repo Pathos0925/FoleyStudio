@@ -1,0 +1,571 @@
+package com.foleyrec.app.ui
+
+import android.app.Application
+import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import com.foleyrec.app.audio.TakeMixer
+import com.foleyrec.app.audio.TakeRecorder
+import com.foleyrec.app.audio.Wav
+import com.foleyrec.app.data.Project
+import com.foleyrec.app.data.ProjectStore
+import com.foleyrec.app.data.Settings
+import com.foleyrec.app.data.Take
+import com.foleyrec.app.util.Timecode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+sealed interface RecState {
+    data object Idle : RecState
+    data class Countdown(val secondsLeft: Int) : RecState
+
+    /** Mic is open, waiting for the first video frame to move. */
+    data object Starting : RecState
+    data class Recording(val startMs: Long) : RecState
+    data object Saving : RecState
+}
+
+data class EditorUi(
+    val project: Project? = null,
+    val durationMs: Long = 0,
+    val isPlaying: Boolean = false,
+    val rec: RecState = RecState.Idle,
+    val aspect: Float = 16f / 9f,
+    /** Non-null when the video cannot be played (moved, deleted, unsupported). */
+    val videoError: String? = null,
+    /** One-shot text for a snackbar. */
+    val message: String? = null,
+)
+
+/**
+ * Owns the player, the recorder and the open project.
+ *
+ * Recording sequence (the part that makes timestamps trustworthy):
+ *  1. park the player at the chosen spot, open the microphone and start capturing,
+ *  2. tell the player to play,
+ *  3. the instant it reports that playback is actually advancing, mark the recorder and note
+ *     the video position -> that pair is the take's sync point,
+ *  4. on stop, trim everything captured before the mark and write the WAV.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class EditorViewModel(app: Application) : AndroidViewModel(app) {
+    private val store = ProjectStore(app)
+    val settings = Settings(app)
+
+    private val _ui = MutableStateFlow(EditorUi())
+    val ui: StateFlow<EditorUi> = _ui.asStateFlow()
+
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    private val _level = MutableStateFlow(0f)
+    val level: StateFlow<Float> = _level.asStateFlow()
+
+    var player: ExoPlayer? by mutableStateOf(null)
+        private set
+
+    private var mixer: TakeMixer? = null
+    private var tickJob: Job? = null
+
+    private var recorder: TakeRecorder? = null
+    private var recJob: Job? = null
+    private var pcmFile: File? = null
+    private var awaitingFirstFrame = false
+    private var volumeBeforeRec = 1f
+    private val syncSamples = ArrayList<Long>()
+    private var syncRefined = false
+
+    /** Project writes are queued on one thread so quick successive edits land in order. */
+    private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    /** While previewing a single take: where to stop and where to return to. */
+    private var previewEndMs: Long? = null
+    private var previewReturnMs = 0L
+    private var scrubbing = false
+    private var lastScrubSeekAt = 0L
+
+    private val fps: Double get() = _ui.value.project?.video?.fps ?: 24.0
+
+    // ---------------------------------------------------------------- open / close
+
+    fun open(projectId: String) {
+        if (_ui.value.project?.id == projectId && player != null) return
+        close()
+        val project = store.load(projectId)
+        if (project == null) {
+            _ui.value = EditorUi(message = "Project not found")
+            return
+        }
+        val v = project.video
+        _ui.value = EditorUi(
+            project = project,
+            durationMs = v.durationMs,
+            aspect = if (v.width > 0 && v.height > 0) v.width.toFloat() / v.height else 16f / 9f,
+        )
+        _positionMs.value = 0
+        mixer = TakeMixer(getApplication())
+        startPlayer(v.deviceUri)
+        tickJob = viewModelScope.launch {
+            while (isActive) {
+                tick()
+                delay(16)
+            }
+        }
+    }
+
+    fun close() {
+        abortRecording()
+        tickJob?.cancel()
+        tickJob = null
+        mixer?.release()
+        mixer = null
+        player?.release()
+        player = null
+        previewEndMs = null
+        _ui.value = EditorUi()
+        _positionMs.value = 0
+    }
+
+    override fun onCleared() = close()
+
+    /** App left the foreground: never keep the mic open or the video running unseen. */
+    fun onBackground() {
+        when (_ui.value.rec) {
+            is RecState.Recording -> finishRecording()
+            is RecState.Countdown, RecState.Starting -> abortRecording()
+            else -> pause()
+        }
+    }
+
+    private fun startPlayer(uri: String) {
+        player?.release()
+        val p = ExoPlayer.Builder(getApplication()).build()
+        p.setSeekParameters(SeekParameters.EXACT)
+        p.addListener(listener)
+        p.setMediaItem(MediaItem.fromUri(uri))
+        p.prepare()
+        player = p
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _ui.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying && awaitingFirstFrame) {
+                awaitingFirstFrame = false
+                recorder?.mark()
+                val start = player?.currentPosition ?: 0
+                _ui.update { it.copy(rec = RecState.Recording(start)) }
+            }
+        }
+
+        override fun onPlaybackStateChanged(state: Int) {
+            val p = player ?: return
+            if (state == Player.STATE_READY && p.duration != C.TIME_UNSET) {
+                _ui.update { it.copy(durationMs = p.duration, videoError = null) }
+            }
+            if (state == Player.STATE_ENDED) {
+                if (_ui.value.rec is RecState.Recording) finishRecording() else mixer?.pauseAll()
+            }
+        }
+
+        override fun onVideoSizeChanged(size: VideoSize) {
+            if (size.width > 0 && size.height > 0) {
+                _ui.update { it.copy(aspect = size.width * size.pixelWidthHeightRatio / size.height) }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (_ui.value.rec != RecState.Idle) abortRecording()
+            _ui.update { it.copy(videoError = "Can't play this video. It may have been moved or deleted.") }
+        }
+    }
+
+    private fun tick() {
+        val p = player ?: return
+        val now = System.nanoTime()
+        val pos = p.currentPosition.coerceAtLeast(0)
+        _positionMs.value = pos
+        _level.value = recorder?.peak ?: 0f
+
+        // Sync refinement: once the video is steadily rolling, each (clock, position) pair says
+        // when the start position was really on screen. The median of a few is handed to the
+        // recorder in place of the coarse "play accepted" instant.
+        val rec = _ui.value.rec
+        if (rec is RecState.Recording && !syncRefined && p.isPlaying) {
+            val advancedMs = pos - rec.startMs
+            if (advancedMs >= 200) {
+                syncSamples += now - advancedMs * 1_000_000L
+                if (syncSamples.size >= 15) {
+                    syncSamples.sort()
+                    recorder?.refineMark(syncSamples[syncSamples.size / 2])
+                    syncRefined = true
+                }
+            }
+        }
+
+        val project = _ui.value.project ?: return
+        val end = previewEndMs
+        if (end != null && _ui.value.rec == RecState.Idle && (pos >= end || p.playbackState == Player.STATE_ENDED)) {
+            previewEndMs = null
+            p.pause()
+            mixer?.pauseAll()
+            p.seekTo(previewReturnMs)
+            return
+        }
+
+        val hearTakes = (settings.playTakes || end != null) && _ui.value.rec == RecState.Idle && !scrubbing
+        if (p.isPlaying && hearTakes) {
+            mixer?.update(pos, project.takes) { store.takeFile(project.id, it) }
+        } else {
+            mixer?.pauseAll()
+        }
+    }
+
+    // ---------------------------------------------------------------- transport
+
+    private val busy: Boolean get() = _ui.value.rec != RecState.Idle
+
+    fun togglePlay() {
+        val p = player ?: return
+        if (busy) return
+        if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) {
+            pause()
+        } else {
+            previewEndMs = null
+            if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+            p.play()
+        }
+    }
+
+    /** Pauses and parks exactly on the frame that is on screen, so the label matches the picture. */
+    private fun pause() {
+        val p = player ?: return
+        previewEndMs = null
+        if (!p.playWhenReady) return
+        p.pause()
+        mixer?.pauseAll()
+        seekToFrame(Timecode.frameDuringPlayback(p.currentPosition, fps))
+    }
+
+    fun stepFrames(delta: Int) {
+        val p = player ?: return
+        if (busy) return
+        if (p.playWhenReady) p.pause()
+        previewEndMs = null
+        seekToFrame(Timecode.frameAt(p.currentPosition, fps) + delta)
+    }
+
+    fun stepMs(deltaMs: Long) {
+        val p = player ?: return
+        if (busy) return
+        previewEndMs = null
+        val target = (p.currentPosition + deltaMs).coerceIn(0, maxPosition())
+        if (p.playWhenReady) p.seekTo(target) else seekToFrame(Timecode.frameAt(target, fps))
+    }
+
+    /** Called continuously while the timeline is dragged. */
+    fun scrubTo(ms: Long) {
+        val p = player ?: return
+        if (busy) return
+        if (!scrubbing) {
+            scrubbing = true
+            previewEndMs = null
+            p.pause()
+            mixer?.pauseAll()
+            // Media3's scrubbing mode keeps the decoder warm between seeks so the picture can
+            // follow a finger; the exact frame is restored when the drag ends.
+            p.setScrubbingModeEnabled(true)
+        }
+        val target = ms.coerceIn(0, maxPosition())
+        _positionMs.value = target
+        // Touch events can still arrive faster than the display refreshes.
+        val now = SystemClock.uptimeMillis()
+        if (now - lastScrubSeekAt >= SCRUB_SEEK_INTERVAL_MS) {
+            lastScrubSeekAt = now
+            p.seekTo(target)
+        }
+    }
+
+    fun scrubFinished(ms: Long) {
+        if (!scrubbing) return
+        scrubbing = false
+        lastScrubSeekAt = 0
+        player?.setScrubbingModeEnabled(false)
+        seekToFrame(Timecode.frameAt(ms.coerceIn(0, maxPosition()), fps))
+    }
+
+    fun seekToTake(take: Take) {
+        val p = player ?: return
+        if (busy) return
+        if (p.playWhenReady) p.pause()
+        previewEndMs = null
+        seekExact(take.placedStartMs)
+    }
+
+    /** Plays the video across one take (with all takes audible) and returns to its start. */
+    fun previewTake(take: Take) {
+        val p = player ?: return
+        if (busy) return
+        val start = take.placedStartMs.coerceIn(0, maxPosition())
+        previewReturnMs = start
+        previewEndMs = take.placedEndMs + 150
+        p.seekTo(start)
+        _positionMs.value = start
+        p.play()
+    }
+
+    private fun seekToFrame(frame: Int) {
+        val last = Timecode.frameDuringPlayback(maxPosition(), fps)
+        seekExact(Timecode.msOfFrame(frame.coerceIn(0, last), fps))
+    }
+
+    private fun seekExact(ms: Long) {
+        val target = ms.coerceIn(0, maxPosition())
+        player?.seekTo(target)
+        _positionMs.value = target
+    }
+
+    private fun maxPosition(): Long = (_ui.value.durationMs - 1).coerceAtLeast(0)
+
+    // ---------------------------------------------------------------- recording
+
+    /** Caller must already hold RECORD_AUDIO. */
+    fun startRecording() {
+        val p = player ?: return
+        if (busy || _ui.value.project == null) return
+        if (_ui.value.videoError != null) {
+            say("Relink the video before recording")
+            return
+        }
+        if (p.playWhenReady) pause()
+        previewEndMs = null
+        mixer?.pauseAll()
+        if (p.playbackState == Player.STATE_ENDED || p.currentPosition >= _ui.value.durationMs - 100) {
+            say("You're at the end of the video. Scroll back to record")
+            return
+        }
+
+        recJob = viewModelScope.launch {
+            for (n in settings.countdownSec downTo 1) {
+                _ui.update { it.copy(rec = RecState.Countdown(n)) }
+                delay(1000)
+            }
+            _ui.update { it.copy(rec = RecState.Starting) }
+
+            val app = getApplication<Application>()
+            val pcm = File(app.cacheDir, "capture_${System.nanoTime()}.pcm")
+            val rec = TakeRecorder(TakeRecorder.sourceFor(app, settings.rawInput))
+            try {
+                rec.start(pcm)
+            } catch (e: Exception) {
+                pcm.delete()
+                _ui.update { it.copy(rec = RecState.Idle) }
+                say("Couldn't start the microphone: ${e.message}")
+                return@launch
+            }
+            recorder = rec
+            pcmFile = pcm
+
+            volumeBeforeRec = p.volume
+            if (settings.muteWhileRecording) p.volume = 0f
+            syncSamples.clear()
+            syncRefined = false
+            awaitingFirstFrame = true
+            p.play()
+
+            delay(4000)
+            if (awaitingFirstFrame) {
+                abortRecording()
+                say("The video didn't start playing")
+            }
+        }
+    }
+
+    /** Record button pressed while not idle: stop and keep the take, or cancel a countdown. */
+    fun stopRecording() {
+        when (_ui.value.rec) {
+            is RecState.Recording -> finishRecording()
+            is RecState.Countdown, RecState.Starting -> abortRecording()
+            else -> {}
+        }
+    }
+
+    private fun finishRecording() {
+        val state = _ui.value.rec as? RecState.Recording ?: return
+        val p = player ?: return
+        val rec = recorder ?: return
+        val pcm = pcmFile ?: return
+        recJob?.cancel()
+        recorder = null
+        pcmFile = null
+        p.pause()
+        p.volume = volumeBeforeRec
+        _ui.update { it.copy(rec = RecState.Saving) }
+
+        viewModelScope.launch {
+            val project = _ui.value.project
+            var problem: String? = null
+            val take: Take? = try {
+                withContext(Dispatchers.IO) {
+                    val result = rec.stop()
+                    problem = rec.failure
+                    if (project == null || result.markFrame < 0) return@withContext null
+                    val (relPath, wav) = store.nextTakeFile(project)
+                    val frames = Wav.pcmToWav(pcm, wav, result.markFrame, rec.sampleRate)
+                    if (frames < rec.sampleRate / 10) { // under 0.1 s: an accidental double-tap
+                        wav.delete()
+                        return@withContext null
+                    }
+                    val number = relPath.filter { it.isDigit() }.toIntOrNull() ?: (project.takes.size + 1)
+                    Take(
+                        id = ProjectStore.newId(),
+                        name = "Take $number",
+                        file = relPath,
+                        startMs = state.startMs,
+                        startFrame = Timecode.nearestFrame(state.startMs, project.video.fps),
+                        durationMs = frames * 1000 / rec.sampleRate,
+                        offsetMs = settings.defaultOffsetMs,
+                        sampleRate = rec.sampleRate,
+                        createdAt = ProjectStore.now(),
+                    )
+                }
+            } catch (e: Exception) {
+                problem = e.message ?: "Saving failed"
+                null
+            } finally {
+                pcm.delete()
+            }
+
+            if (take != null && project != null) {
+                val updated = project.copy(takes = (project.takes + take).sortedBy { it.startMs })
+                withContext(saveDispatcher) { store.save(updated) }
+                _ui.update { it.copy(project = updated) }
+                if (problem != null) say("Recording was cut short: $problem")
+            } else {
+                say(problem?.let { "Recording failed: $it" } ?: "Too short - nothing saved")
+            }
+            // Back to where the take began, ready to review it or go again.
+            seekExact(state.startMs)
+            _ui.update { it.copy(rec = RecState.Idle) }
+        }
+    }
+
+    private fun abortRecording() {
+        recJob?.cancel()
+        recJob = null
+        awaitingFirstFrame = false
+        val rec = recorder
+        val pcm = pcmFile
+        recorder = null
+        pcmFile = null
+        val p = player
+        if (rec != null && p != null) {
+            p.pause()
+            p.volume = volumeBeforeRec
+        }
+        if (rec != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                rec.stop()
+                pcm?.delete()
+            }
+        }
+        if (_ui.value.rec != RecState.Saving) _ui.update { it.copy(rec = RecState.Idle) }
+    }
+
+    // ---------------------------------------------------------------- project edits
+
+    fun updateTake(takeId: String, name: String, notes: String, offsetMs: Int) {
+        mutateProject { p ->
+            p.copy(takes = p.takes.map {
+                if (it.id == takeId) it.copy(name = name.trim().ifBlank { it.name }, notes = notes.trim(), offsetMs = offsetMs) else it
+            })
+        }
+    }
+
+    fun deleteTake(take: Take) {
+        val project = _ui.value.project ?: return
+        mixer?.forget(take.id)
+        mutateProject { p -> p.copy(takes = p.takes.filterNot { it.id == take.id }) }
+        viewModelScope.launch(Dispatchers.IO) { store.takeFile(project.id, take).delete() }
+    }
+
+    fun renameProject(name: String) {
+        if (name.isBlank()) return
+        mutateProject { it.copy(name = name.trim()) }
+    }
+
+    /** Changing fps re-labels frames; each take's time on the video is unchanged. */
+    fun setFps(newFps: Double) {
+        if (newFps !in 1.0..480.0) return
+        mutateProject { p ->
+            p.copy(
+                video = p.video.copy(fps = newFps),
+                takes = p.takes.map { it.copy(startFrame = Timecode.nearestFrame(it.startMs, newFps)) },
+            )
+        }
+    }
+
+    fun relinkVideo(uri: Uri) {
+        val project = _ui.value.project ?: return
+        if (busy) return
+        viewModelScope.launch {
+            try {
+                val updated = store.relink(project, uri)
+                _ui.update { it.copy(project = updated, durationMs = updated.video.durationMs, videoError = null) }
+                startPlayer(updated.video.deviceUri)
+            } catch (e: Exception) {
+                say("Couldn't open that video: ${e.message}")
+            }
+        }
+    }
+
+    suspend fun exportZip(): File? {
+        val project = _ui.value.project ?: return null
+        if (project.takes.isEmpty()) {
+            say("Record something first - there are no takes to export")
+            return null
+        }
+        return try {
+            store.exportZip(project)
+        } catch (e: Exception) {
+            say("Export failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun mutateProject(change: (Project) -> Project) {
+        val current = _ui.value.project ?: return
+        val updated = change(current)
+        _ui.update { it.copy(project = updated) }
+        viewModelScope.launch(saveDispatcher) { store.save(updated) }
+    }
+
+    fun say(text: String) = _ui.update { it.copy(message = text) }
+
+    fun messageShown() = _ui.update { it.copy(message = null) }
+
+    private companion object {
+        const val SCRUB_SEEK_INTERVAL_MS = 16L
+    }
+}

@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "foleyrec_import"
+version = "1.0.0"
+name = "FoleyRec Import"
+tagline = "Place FoleyRec phone recordings on speakers at the right frame"
+maintainer = "FoleyRec"
+type = "add-on"
+tags = ["Import-Export", "Animation"]
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Read FoleyRec exports and their WAV files from disk"

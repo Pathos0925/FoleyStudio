@@ -1,0 +1,240 @@
+"""Headless test for the FoleyRec Blender add-on.
+
+    blender --background --factory-startup --python blender_addon/tests/test_import.py
+
+Imports the shared fixture (testdata/sample_export/foleyrec.json - the same file the Android
+unit tests parse) and checks where the sounds land. Exits non-zero on failure.
+"""
+
+import math
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import traceback
+import wave
+import zipfile
+
+import bpy
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(REPO, "blender_addon"))
+
+import foleyrec_import  # noqa: E402
+
+FIXTURE = os.path.join(REPO, "testdata", "sample_export", "foleyrec.json")
+
+
+def write_wav(path, seconds, rate=48000):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        n = int(seconds * rate)
+        w.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(i / 12.0))) for i in range(n)))
+
+
+def make_export(folder):
+    """An unpacked export and the equivalent zip, as the phone would produce them."""
+    shutil.copy(FIXTURE, os.path.join(folder, "foleyrec.json"))
+    write_wav(os.path.join(folder, "takes", "take_001.wav"), 0.5)
+    write_wav(os.path.join(folder, "takes", "take_002.wav"), 1.25)
+    zip_path = os.path.join(os.path.dirname(folder), "robot_walk.foleyrec.zip")
+    with zipfile.ZipFile(zip_path, "w") as z:
+        for rel in ("foleyrec.json", "takes/take_001.wav", "takes/take_002.wav"):
+            z.write(os.path.join(folder, *rel.split("/")), rel)
+    return zip_path
+
+
+def speakers():
+    return sorted((o for o in bpy.context.scene.objects if o.type == 'SPEAKER'), key=lambda o: o.name)
+
+
+def strip_of(obj):
+    return foleyrec_import._sound_strip(obj)
+
+
+def close(a, b, tol=1e-4):
+    return abs(a - b) <= tol
+
+
+def reset():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 24
+    scene.render.fps_base = 1.0
+    scene.frame_start = 1
+    return scene
+
+
+def test_frame_maths():
+    f = foleyrec_import.frame_for
+    assert f(1000, 24.0, 1) == 25.0
+    assert f(4375, 24.0, 1) == 106.0
+    # 41 ms is how the app parks on frame 1 at 24 fps (41.67 rounded down): snaps to the frame.
+    assert f(41, 24.0, 0) == 1.0
+    # A real sub-frame time stays sub-frame.
+    assert close(f(4335, 24.0, 1), 1 + 4.335 * 24)
+    # Different scene rate: still the same moment in time.
+    assert f(1000, 30.0, 1) == 31.0
+
+
+def test_speakers_from_folder(folder):
+    scene = reset()
+    scene.cursor.location = (1.0, 2.0, 3.0)
+    result = bpy.ops.import_scene.foleyrec(filepath=os.path.join(folder, "foleyrec.json"), frame_zero=1)
+    assert result == {'FINISHED'}, result
+
+    found = speakers()
+    assert [o.name for o in found] == ["Door slam", "Footstep L"], [o.name for o in found]
+    door, step = found
+
+    s = strip_of(step)
+    assert s is not None and s.type == 'SOUND'
+    assert close(s.frame_start, 25.0), s.frame_start            # 1000 ms @ 24 fps, video starts at frame 1
+    assert close(s.frame_end, 25.0 + 12.0), s.frame_end         # 500 ms long
+    assert step.data.sound is not None
+    assert os.path.basename(step.data.sound.filepath) == "take_001.wav"
+    assert tuple(round(v, 4) for v in step.location) == (1.0, 2.0, 3.0)
+    assert step["foleyrec_take"] == "a1b2c3d4e5f6"
+    assert step["foleyrec_notes"] == "boot on gravel"
+
+    s = strip_of(door)
+    expected = 1 + (4375 - 40) * 24 / 1000.0                    # the take's -40 ms nudge is applied
+    assert close(s.frame_start, expected), (s.frame_start, expected)
+    assert close(s.frame_end, expected + 30.0), s.frame_end     # 1250 ms long
+
+    names = [c.name for c in step.users_collection]
+    assert names == ["FoleyRec: robot_walk"], names
+
+
+def test_reimport_updates_instead_of_duplicating(folder):
+    scene = reset()
+    path = os.path.join(folder, "foleyrec.json")
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    step = next(o for o in speakers() if o.name == "Footstep L")
+    step.location = (9.0, 9.0, 9.0)  # the user positions the speaker in the scene
+
+    # Second import with the video shifted to start at frame 101.
+    assert bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=101) == {'FINISHED'}
+    assert len(speakers()) == 2, len(speakers())
+    step = next(o for o in speakers() if o.name == "Footstep L")
+    assert close(strip_of(step).frame_start, 125.0), strip_of(step).frame_start
+    assert tuple(round(v, 4) for v in step.location) == (9.0, 9.0, 9.0), "user placement must survive"
+
+    # With updating off, takes are added again.
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, replace_existing=False)
+    assert len(speakers()) == 4, len(speakers())
+
+
+def test_zip_and_other_frame_rate(zip_path):
+    scene = reset()
+    scene.render.fps = 30
+    assert bpy.ops.import_scene.foleyrec(filepath=zip_path, frame_zero=1, location='ORIGIN') == {'FINISHED'}
+    extracted = zip_path[:-4]
+    assert os.path.isfile(os.path.join(extracted, "takes", "take_002.wav")), "zip should unpack next to itself"
+    step = next(o for o in speakers() if o.name == "Footstep L")
+    s = strip_of(step)
+    assert close(s.frame_start, 31.0), s.frame_start            # 1000 ms @ 30 fps
+    assert close(s.frame_end, 31.0 + 15.0), s.frame_end
+
+
+def test_sequencer(folder):
+    scene = reset()
+    path = os.path.join(folder, "foleyrec.json")
+    assert bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, target='SEQUENCER') == {'FINISHED'}
+    strips = foleyrec_import._strips_of(scene.sequence_editor)
+    assert sorted(s.name for s in strips) == ["Door slam", "Footstep L"]
+    by_name = {s.name: s for s in strips}
+    assert by_name["Footstep L"].type == 'SOUND'
+    assert by_name["Footstep L"].frame_final_start == 25
+    assert by_name["Door slam"].frame_final_start == round(1 + 4335 * 24 / 1000.0)
+    assert not speakers()
+
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, target='SEQUENCER')
+    assert len(foleyrec_import._strips_of(scene.sequence_editor)) == 2, "re-import must not duplicate strips"
+
+
+def first_sound_after(samples, rate, channels, from_s):
+    """Time of the first non-silent sample at or after `from_s`."""
+    start = int(from_s * rate) * channels
+    for i in range(start, len(samples)):
+        if abs(samples[i]) > 200:
+            return (i // channels) / rate
+    return None
+
+
+def test_audio_lands_at_the_recorded_time(folder, tmp):
+    """End to end: mix the scene's audio down and check *when* the takes are heard."""
+    scene = reset()
+    scene.frame_start = 1
+    scene.frame_end = 168  # 7 s
+    camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(camera)
+    scene.camera = camera  # the listener; speakers go on top of it for full volume
+    bpy.ops.import_scene.foleyrec(filepath=os.path.join(folder, "foleyrec.json"), frame_zero=1, location='CAMERA')
+
+    # Blender starts each sound on a mixing-buffer boundary. The default buffer ("accuracy")
+    # of 1024 samples can delay a start by up to 21 ms, which would hide what is being
+    # measured here, so mix with a small one.
+    out = os.path.join(tmp, "mix.wav")
+    result = bpy.ops.sound.mixdown(filepath=out, container='WAV', codec='PCM', format='S16', accuracy=32)
+    assert result == {'FINISHED'}, result
+    with wave.open(out, "rb") as w:
+        rate, channels = w.getframerate(), w.getnchannels()
+        assert w.getsampwidth() == 2
+        raw = w.readframes(w.getnframes())
+    samples = struct.unpack("<%dh" % (len(raw) // 2), raw)
+
+    # Take 1 starts 1.000 s into the video; take 2 at 4.375 s - 40 ms nudge = 4.335 s.
+    first = first_sound_after(samples, rate, channels, 0.0)
+    second = first_sound_after(samples, rate, channels, 2.0)
+    assert first is not None and abs(first - 1.000) < 0.001, first
+    assert second is not None and abs(second - 4.335) < 0.001, second
+    # ...and take 1 has stopped by 1.5 s + a little.
+    quiet = samples[int(1.6 * rate) * channels:int(1.9 * rate) * channels]
+    assert max(abs(v) for v in quiet) < 200, "take 1 should be over"
+
+
+def test_rejects_foreign_files(tmp):
+    reset()
+    bogus = os.path.join(tmp, "other.json")
+    with open(bogus, "w") as f:
+        f.write('{"hello": "world"}')
+    try:
+        result = bpy.ops.import_scene.foleyrec(filepath=bogus)
+    except RuntimeError:  # an ERROR report raises when called from Python
+        result = {'CANCELLED'}
+    assert result == {'CANCELLED'}
+    assert not speakers()
+
+
+def main():
+    foleyrec_import.register()
+    tmp = tempfile.mkdtemp(prefix="foleyrec_test_")
+    try:
+        folder = os.path.join(tmp, "export")
+        os.makedirs(folder)
+        zip_path = make_export(folder)
+
+        test_frame_maths()
+        test_speakers_from_folder(folder)
+        test_reimport_updates_instead_of_duplicating(folder)
+        test_zip_and_other_frame_rate(zip_path)
+        test_sequencer(folder)
+        test_audio_lands_at_the_recorded_time(folder, tmp)
+        test_rejects_foreign_files(tmp)
+        print("FOLEYREC TESTS PASSED (Blender %s)" % bpy.app.version_string)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        foleyrec_import.unregister()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        sys.exit(1)

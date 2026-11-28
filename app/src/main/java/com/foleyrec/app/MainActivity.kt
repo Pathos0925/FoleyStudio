@@ -1,0 +1,91 @@
+package com.foleyrec.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.foleyrec.app.ui.EditorScreen
+import com.foleyrec.app.ui.EditorViewModel
+import com.foleyrec.app.ui.FoleyTheme
+import com.foleyrec.app.ui.ProjectListScreen
+import com.foleyrec.app.ui.ProjectListViewModel
+
+class MainActivity : ComponentActivity() {
+    private val listVm: ProjectListViewModel by viewModels()
+    private val editorVm: EditorViewModel by viewModels()
+
+    /** A video handed to us by "Open with" / "Share", waiting for the UI to pick it up. */
+    private var incomingVideo by mutableStateOf<Uri?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) incomingVideo = videoFrom(intent)
+
+        setContent {
+            FoleyTheme {
+                var openProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+                val listUi by listVm.ui.collectAsStateWithLifecycle()
+
+                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) listVm.createFrom(uri) { openProjectId = it.id }
+                }
+
+                LaunchedEffect(incomingVideo) {
+                    val uri = incomingVideo ?: return@LaunchedEffect
+                    incomingVideo = null
+                    editorVm.close()
+                    openProjectId = null
+                    listVm.createFrom(uri) { openProjectId = it.id }
+                }
+
+                val id = openProjectId
+                if (id == null) {
+                    ProjectListScreen(
+                        ui = listUi,
+                        onNewProject = { picker.launch(arrayOf("video/*")) },
+                        onOpen = { openProjectId = it.id },
+                        onRename = listVm::rename,
+                        onDelete = listVm::delete,
+                        onMessageShown = listVm::messageShown,
+                    )
+                } else {
+                    LaunchedEffect(id) { editorVm.open(id) }
+                    EditorScreen(
+                        vm = editorVm,
+                        onBack = {
+                            editorVm.close()
+                            openProjectId = null
+                            listVm.refresh()
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        videoFrom(intent)?.let { incomingVideo = it }
+    }
+
+    private fun videoFrom(intent: Intent?): Uri? = when (intent?.action) {
+        Intent.ACTION_VIEW -> intent.data
+        Intent.ACTION_SEND ->
+            if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        else -> null
+    }
+}

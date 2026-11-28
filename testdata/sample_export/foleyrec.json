@@ -1,0 +1,45 @@
+{
+    "format": "foleyrec",
+    "version": 1,
+    "id": "3f9c1a2b7d4e",
+    "name": "robot_walk",
+    "created_at": "2026-11-28T18:04:11Z",
+    "video": {
+        "file_name": "robot_walk.mp4",
+        "duration_ms": 10000,
+        "fps": 24.0,
+        "width": 1920,
+        "height": 1080,
+        "device_uri": ""
+    },
+    "takes": [
+        {
+            "id": "a1b2c3d4e5f6",
+            "name": "Footstep L",
+            "file": "takes/take_001.wav",
+            "start_ms": 1000,
+            "start_frame": 24,
+            "duration_ms": 500,
+            "offset_ms": 0,
+            "sample_rate": 48000,
+            "channels": 1,
+            "bit_depth": 16,
+            "created_at": "2026-11-28T18:05:02Z",
+            "notes": "boot on gravel"
+        },
+        {
+            "id": "b2c3d4e5f6a1",
+            "name": "Door slam",
+            "file": "takes/take_002.wav",
+            "start_ms": 4375,
+            "start_frame": 105,
+            "duration_ms": 1250,
+            "offset_ms": -40,
+            "sample_rate": 48000,
+            "channels": 1,
+            "bit_depth": 16,
+            "created_at": "2026-11-28T18:07:40Z",
+            "notes": ""
+        }
+    ]
+}
