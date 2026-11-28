@@ -29,8 +29,9 @@ into the take; turn off with headphones), 3-second countdown, raw microphone, fr
 
 ### In Blender
 
-Install once: **Edit > Preferences > Get Extensions > ⌄ > Install from Disk** and choose
-`dist/foleyrec_import-1.0.0.zip`.
+Install once: drag `dist/foleyrec_import-1.1.0.zip` onto the Blender window, or use
+**Edit > Preferences > Get Extensions > ⌄ > Install from Disk**. Installing a newer zip the
+same way replaces the old version.
 
 Then **File > Import > FoleyRec (.zip, .json)** and pick the zip from the phone.
 
@@ -47,6 +48,14 @@ the sound comes from, or choose "Active Camera" for full volume.
 
 If the .blend is saved, the sounds are unpacked to `foleyrec/<project>/` beside it; otherwise
 next to the zip.
+
+**Sidebar panel.** In the 3D Viewport press `N` and open the **FoleyRec** tab for a list of
+the imported sounds in time order, with the frame each one starts on.
+
+- Click a name to select that speaker and move the playhead to where the sound starts.
+  Shift-click adds to the selection.
+- ▶ jumps there and plays.
+- The speaker icon mutes or unmutes the sound.
 
 ## Building
 

@@ -71,6 +71,7 @@ Done
 - [x] Hear all takes mixed over the video during playback
 - [x] Export zip: share sheet or save to a folder
 - [x] Blender add-on: speakers or sequencer strips, update-in-place, pack into .blend
+- [x] Blender sidebar panel listing imported sounds: click to select and jump, play, mute
 - [x] Tests: timecode / WAV / manifest (JVM), add-on import and audio mixdown timing (Blender)
 
 Next, roughly in order of value

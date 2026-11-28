@@ -149,8 +149,9 @@ def test_sequencer(folder):
     assert sorted(s.name for s in strips) == ["Door slam", "Footstep L"]
     by_name = {s.name: s for s in strips}
     assert by_name["Footstep L"].type == 'SOUND'
-    assert by_name["Footstep L"].frame_final_start == 25
-    assert by_name["Door slam"].frame_final_start == round(1 + 4335 * 24 / 1000.0)
+    start = foleyrec_import._strip_start_frame
+    assert start(by_name["Footstep L"]) == 25
+    assert start(by_name["Door slam"]) == round(1 + 4335 * 24 / 1000.0)
     assert not speakers()
 
     bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, target='SEQUENCER')
@@ -198,6 +199,47 @@ def test_audio_lands_at_the_recorded_time(folder, tmp):
     assert max(abs(v) for v in quiet) < 200, "take 1 should be over"
 
 
+def test_sidebar_list_and_click(folder):
+    scene = reset()
+    path = os.path.join(folder, "foleyrec.json")
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+
+    listed = foleyrec_import.imported_speakers(scene)
+    assert [obj.name for obj, _ in listed] == ["Footstep L", "Door slam"], "listed in time order"
+    assert all(strip is not None for _, strip in listed)
+
+    # Clicking a sound selects only its speaker and parks the playhead where it starts.
+    assert bpy.ops.foleyrec.select_take(name="Door slam", kind='SPEAKER') == {'FINISHED'}
+    door = scene.objects["Door slam"]
+    assert bpy.context.view_layer.objects.active == door
+    assert [o.name for o in scene.objects if o.select_get()] == ["Door slam"]
+    assert scene.frame_current == 105, scene.frame_current       # strip starts at 105.04
+
+    # Shift-click adds to the selection.
+    bpy.ops.foleyrec.select_take(name="Footstep L", kind='SPEAKER', extend=True)
+    assert sorted(o.name for o in scene.objects if o.select_get()) == ["Door slam", "Footstep L"]
+    assert scene.frame_current == 25
+
+    # A speaker deleted since the panel was drawn is reported, not a crash.
+    bpy.data.objects.remove(door)
+    assert bpy.ops.foleyrec.select_take(name="Door slam", kind='SPEAKER') == {'CANCELLED'}
+    assert [obj.name for obj, _ in foleyrec_import.imported_speakers(scene)] == ["Footstep L"]
+
+    # Objects that did not come from FoleyRec are not listed.
+    bpy.ops.object.speaker_add()
+    assert len(foleyrec_import.imported_speakers(scene)) == 1
+
+    # Sequencer strips.
+    scene = reset()
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, target='SEQUENCER')
+    strips = foleyrec_import.imported_strips(scene)
+    assert [s.name for s in strips] == ["Footstep L", "Door slam"]
+    assert bpy.ops.foleyrec.select_take(name="Door slam", kind='STRIP') == {'FINISHED'}
+    assert scene.sequence_editor.active_strip.name == "Door slam"
+    assert [s.name for s in strips if s.select] == ["Door slam"]
+    assert scene.frame_current == 105
+
+
 def test_rejects_foreign_files(tmp):
     reset()
     bogus = os.path.join(tmp, "other.json")
@@ -225,6 +267,7 @@ def main():
         test_zip_and_other_frame_rate(zip_path)
         test_sequencer(folder)
         test_audio_lands_at_the_recorded_time(folder, tmp)
+        test_sidebar_list_and_click(folder)
         test_rejects_foreign_files(tmp)
         print("FOLEYREC TESTS PASSED (Blender %s)" % bpy.app.version_string)
     finally:

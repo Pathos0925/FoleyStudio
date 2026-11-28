@@ -6,10 +6,14 @@ Reads an export from the FoleyRec phone app (a ``.foleyrec.zip``, or an unpacked
 at the frame it was recorded against - by default as a Speaker object with a sound strip in
 the NLA, optionally as sound strips in the Video Sequencer.
 
+A "FoleyRec" tab in the 3D Viewport sidebar lists what has been imported; clicking a sound
+selects it and moves the playhead to where it starts.
+
 The manifest format is documented in ``docs/FORMAT.md`` of the FoleyRec repository.
 """
 
 import json
+import math
 import os
 import re
 import zipfile
@@ -22,9 +26,9 @@ from bpy_extras.io_utils import ImportHelper
 bl_info = {
     "name": "FoleyRec Import",
     "author": "FoleyRec",
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "blender": (4, 2, 0),
-    "location": "File > Import > FoleyRec",
+    "location": "File > Import > FoleyRec, and 3D Viewport > Sidebar > FoleyRec",
     "description": "Put sounds recorded with the FoleyRec phone app on speakers at the right frame",
     "category": "Import-Export",
 }
@@ -448,15 +452,188 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
         return {'FINISHED'}
 
 
+# --------------------------------------------------------------------------- sidebar panel
+
+
+def _strip_start_frame(strip):
+    # "left_handle" replaces "frame_final_start", which is deprecated from Blender 5.x.
+    if hasattr(strip, "left_handle"):
+        return strip.left_handle
+    return strip.frame_final_start
+
+
+def imported_speakers(scene):
+    """``(object, nla_strip_or_None)`` for every FoleyRec speaker in the scene, earliest first."""
+    found = []
+    for obj in scene.objects:
+        if obj.type == 'SPEAKER' and PROP_TAKE in obj.keys():
+            strip = _sound_strip(obj)
+            found.append((strip.frame_start if strip else float("inf"), obj.name, obj, strip))
+    found.sort(key=lambda entry: entry[:2])
+    return [(obj, strip) for _, _, obj, strip in found]
+
+
+def imported_strips(scene):
+    """FoleyRec sound strips in the scene's sequencer, earliest first."""
+    editor = scene.sequence_editor
+    if editor is None:
+        return []
+    found = [s for s in _strips_of(editor) if s.type == 'SOUND' and PROP_TAKE in s.keys()]
+    found.sort(key=lambda s: (_strip_start_frame(s), s.name))
+    return found
+
+
+def _frame_text(frame):
+    shown = round(frame, 1)
+    return "%d" % shown if shown == int(shown) else "%.1f" % shown
+
+
+class FOLEYREC_OT_select_take(bpy.types.Operator):
+    bl_idname = "foleyrec.select_take"
+    bl_label = "Go to FoleyRec Sound"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    name: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    kind: EnumProperty(
+        items=(('SPEAKER', "Speaker", ""), ('STRIP', "Sequencer Strip", "")),
+        default='SPEAKER',
+        options={'HIDDEN', 'SKIP_SAVE'},
+    )
+    play: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
+    extend: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.play:
+            return "Jump to where this sound starts and play from there"
+        text = "Select this sound and move the playhead to where it starts.\nShift-click to add it to the selection"
+        if properties.kind == 'SPEAKER':
+            obj = context.scene.objects.get(properties.name)
+            notes = obj.get("foleyrec_notes") if obj else None
+            if notes:
+                text = "%s\n\n%s" % (notes, text)
+        return text
+
+    def invoke(self, context, event):
+        self.extend = event.shift
+        return self.execute(context)
+
+    def execute(self, context):
+        scene = context.scene
+        if self.kind == 'STRIP':
+            editor = scene.sequence_editor
+            strips = _strips_of(editor) if editor else None
+            strip = strips.get(self.name) if strips else None
+            if strip is None:
+                self.report({'WARNING'}, "That strip is no longer in the sequencer")
+                return {'CANCELLED'}
+            if not self.extend:
+                for other in strips:
+                    other.select = False
+            strip.select = True
+            editor.active_strip = strip
+            start = _strip_start_frame(strip)
+        else:
+            obj = scene.objects.get(self.name)
+            if obj is None:
+                self.report({'WARNING'}, "That speaker is no longer in the scene")
+                return {'CANCELLED'}
+            view_layer = context.view_layer
+            if context.mode != 'OBJECT' and bpy.ops.object.mode_set.poll():
+                bpy.ops.object.mode_set(mode='OBJECT')
+            if not self.extend:
+                for other in view_layer.objects:
+                    other.select_set(False)
+            if obj.name in view_layer.objects and obj.visible_get(view_layer=view_layer):
+                obj.select_set(True)
+                view_layer.objects.active = obj
+            else:
+                self.report({'INFO'}, "\"%s\" is hidden, so it could not be selected" % obj.name)
+            strip = _sound_strip(obj)
+            start = strip.frame_start if strip else scene.frame_current
+
+        # Park on the last whole frame at or before the start so the head of the sound is heard.
+        scene.frame_set(int(math.floor(start + 1e-6)))
+        if self.play and context.screen and not context.screen.is_animation_playing:
+            bpy.ops.screen.animation_play()
+        return {'FINISHED'}
+
+
+class VIEW3D_PT_foleyrec(bpy.types.Panel):
+    bl_label = "FoleyRec"
+    bl_idname = "VIEW3D_PT_foleyrec"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "FoleyRec"
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+        layout.operator(IMPORT_SCENE_OT_foleyrec.bl_idname, text="Import...", icon='IMPORT')
+
+        speakers = imported_speakers(scene)
+        strips = imported_strips(scene)
+        if not speakers and not strips:
+            layout.label(text="No sounds imported yet")
+            return
+
+        if speakers:
+            active = context.view_layer.objects.active
+            self._header(layout, "Speakers")
+            col = layout.column(align=True)
+            for obj, strip in speakers:
+                is_active = obj == active and obj.select_get()
+                frame = _frame_text(strip.frame_start) if strip else "-"
+                self._row(col, 'SPEAKER', obj.name, 'SPEAKER', is_active, frame, obj.data, "muted", obj.data.muted)
+
+        if strips:
+            active = scene.sequence_editor.active_strip
+            self._header(layout, "Sequencer Strips")
+            col = layout.column(align=True)
+            for strip in strips:
+                is_active = strip == active and strip.select
+                frame = _frame_text(_strip_start_frame(strip))
+                self._row(col, 'STRIP', strip.name, 'SEQ_SEQUENCER', is_active, frame, strip, "mute", strip.mute)
+
+    @staticmethod
+    def _header(layout, title):
+        row = layout.row()
+        row.label(text=title)
+        sub = row.row()
+        sub.alignment = 'RIGHT'
+        sub.label(text="Frame      ")
+
+    @staticmethod
+    def _row(col, kind, name, icon, is_active, frame, mute_owner, mute_prop, muted):
+        split = col.split(factor=0.7, align=True)
+        left = split.row(align=True)
+        op = left.operator(FOLEYREC_OT_select_take.bl_idname, text="", icon='PLAY')
+        op.name, op.kind, op.play = name, kind, True
+        op = left.operator(FOLEYREC_OT_select_take.bl_idname, text=name, icon=icon, depress=is_active)
+        op.name, op.kind, op.play = name, kind, False
+
+        right = split.row(align=True)
+        label = right.row(align=True)
+        label.alignment = 'RIGHT'
+        label.label(text=frame)
+        # Despite the names, MUTE_IPO_ON is the speaker *with* sound waves (checked in 5.2).
+        right.prop(mute_owner, mute_prop, text="", icon='MUTE_IPO_OFF' if muted else 'MUTE_IPO_ON')
+
+
 def _menu_import(self, context):
     self.layout.operator(IMPORT_SCENE_OT_foleyrec.bl_idname, text="FoleyRec (.zip, .json)")
 
 
+_CLASSES = (IMPORT_SCENE_OT_foleyrec, FOLEYREC_OT_select_take, VIEW3D_PT_foleyrec)
+
+
 def register():
-    bpy.utils.register_class(IMPORT_SCENE_OT_foleyrec)
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
     bpy.types.TOPBAR_MT_file_import.append(_menu_import)
 
 
 def unregister():
     bpy.types.TOPBAR_MT_file_import.remove(_menu_import)
-    bpy.utils.unregister_class(IMPORT_SCENE_OT_foleyrec)
+    for cls in reversed(_CLASSES):
+        bpy.utils.unregister_class(cls)
