@@ -1,5 +1,6 @@
 package com.foleyrec.app
 
+import com.foleyrec.app.audio.Flac
 import com.foleyrec.app.audio.Wav
 import com.foleyrec.app.data.Cue
 import com.foleyrec.app.data.CueFile
@@ -10,6 +11,7 @@ import com.foleyrec.app.data.ProjectStore
 import com.foleyrec.app.util.Timecode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -221,5 +223,59 @@ class CueTest {
         val text = FoleyJson.encodeToString(Project.serializer(), edited)
         for (key in listOf("cue_groups", "cue_view", "time_ms", "muted")) assertTrue("missing \"$key\"", text.contains("\"$key\""))
         assertEquals(edited, FoleyJson.decodeFromString(Project.serializer(), text))
+    }
+}
+
+class FlacHeaderTest {
+    /** `fLaC` + a STREAMINFO block as a streaming encoder leaves it: 48 kHz, mono, 16-bit, length and MD5 zero. */
+    private fun streamingHeader(): ByteArray {
+        val b = ByteArray(42 + 10) // header, then a little stand-in audio data
+        "fLaC".toByteArray(Charsets.US_ASCII).copyInto(b, 0)
+        b[4] = 0x00 // block type 0 = STREAMINFO, not the last block
+        b[7] = 34 // block length
+        b[8] = 0x10; b[10] = 0x10 // min / max block size 4096
+        // 20 bits sample rate 48000 (0x0BB80), 3 bits channels-1 (0), 5 bits bits-1 (15), then 36 bits of length.
+        b[18] = 0x0B; b[19] = 0xB8.toByte(); b[20] = 0x00; b[21] = 0xF0.toByte()
+        for (i in 42 until b.size) b[i] = 0x55
+        return b
+    }
+
+    @Test
+    fun fillsInLengthAndChecksumWithoutTouchingAnythingElse() {
+        val file = File.createTempFile("foleyrec", ".flac")
+        try {
+            val before = streamingHeader()
+            file.writeBytes(before)
+            val md5 = ByteArray(16) { (it + 1).toByte() }
+            // More than 32 bits of frames, to exercise the 4 bits that share a byte with the bit depth.
+            val frames = 0x3_1234_5678L
+            assertTrue(Flac.patchStreamInfo(file, frames, md5))
+
+            val after = file.readBytes()
+            assertEquals(before.size, after.size)
+            assertEquals(0xF3, after[21].toInt() and 0xFF) // bit-depth nibble kept, top of the count added
+            assertEquals(0x12345678, ByteBuffer.wrap(after, 22, 4).int)
+            assertArrayEquals(md5, after.copyOfRange(26, 42))
+            assertArrayEquals(before.copyOfRange(0, 21), after.copyOfRange(0, 21)) // rate, block sizes untouched
+            assertArrayEquals(before.copyOfRange(42, before.size), after.copyOfRange(42, after.size)) // audio untouched
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun leavesOtherFilesAlone() {
+        val file = File.createTempFile("foleyrec", ".bin")
+        try {
+            val notFlac = streamingHeader().also { it[0] = 'R'.code.toByte() }
+            file.writeBytes(notFlac)
+            assertFalse(Flac.patchStreamInfo(file, 1000, ByteArray(16)))
+            assertArrayEquals(notFlac, file.readBytes())
+
+            file.writeBytes(ByteArray(10))
+            assertFalse(Flac.patchStreamInfo(file, 1000, ByteArray(16)))
+        } finally {
+            file.delete()
+        }
     }
 }

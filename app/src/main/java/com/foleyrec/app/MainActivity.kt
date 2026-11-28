@@ -21,12 +21,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.foleyrec.app.ui.EditorScreen
 import com.foleyrec.app.ui.EditorViewModel
 import com.foleyrec.app.ui.FoleyTheme
-import com.foleyrec.app.ui.ProjectListScreen
+import com.foleyrec.app.ui.HomeScreen
 import com.foleyrec.app.ui.ProjectListViewModel
+import com.foleyrec.app.ui.RecorderViewModel
+import com.foleyrec.app.ui.TAB_VIDEOS
 
 class MainActivity : ComponentActivity() {
     private val listVm: ProjectListViewModel by viewModels()
     private val editorVm: EditorViewModel by viewModels()
+    private val recorderVm: RecorderViewModel by viewModels()
 
     /** A video handed to us by "Open with" / "Share", waiting for the UI to pick it up. */
     private var incomingVideo by mutableStateOf<Uri?>(null)
@@ -41,6 +44,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             FoleyTheme {
                 var openProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+                var homeTab by rememberSaveable { mutableStateOf(TAB_VIDEOS) }
                 val listUi by listVm.ui.collectAsStateWithLifecycle()
 
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -52,18 +56,23 @@ class MainActivity : ComponentActivity() {
                     incomingVideo = null
                     editorVm.close()
                     openProjectId = null
+                    homeTab = TAB_VIDEOS
                     listVm.createFrom(uri) { openProjectId = it.id }
                 }
 
                 val id = openProjectId
                 if (id == null) {
-                    ProjectListScreen(
-                        ui = listUi,
+                    HomeScreen(
+                        tab = homeTab,
+                        onTab = { homeTab = it },
+                        projects = listUi,
+                        recorder = recorderVm,
+                        settings = recorderVm.settings,
                         onNewProject = { picker.launch(arrayOf("video/*")) },
                         onOpen = { openProjectId = it.id },
                         onRename = listVm::rename,
                         onDelete = listVm::delete,
-                        onMessageShown = listVm::messageShown,
+                        onProjectMessageShown = listVm::messageShown,
                     )
                 } else {
                     LaunchedEffect(id) { editorVm.open(id) }

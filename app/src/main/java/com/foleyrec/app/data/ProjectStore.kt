@@ -3,6 +3,7 @@ package com.foleyrec.app.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.foleyrec.app.audio.Flac
 import com.foleyrec.app.video.VideoProbe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -142,27 +143,37 @@ class ProjectStore(private val context: Context) {
     }
 
     /**
-     * Writes `<name>.foleyrec.zip` to the cache: `foleyrec.json` + `takes/` (WAV files).
+     * Writes `<name>.foleyrec.zip` to the cache: `foleyrec.json` + `takes/`.
      * This is what the Blender add-on imports.
+     *
+     * @param flac put the takes in as FLAC instead of WAV. The audio is identical; the
+     *   manifest's `file` entries point at the `.flac` names.
      */
-    suspend fun exportZip(project: Project): File = withContext(Dispatchers.IO) {
+    suspend fun exportZip(project: Project, flac: Boolean = false): File = withContext(Dispatchers.IO) {
         val outDir = File(context.cacheDir, "exports").apply {
             deleteRecursively() // only the latest export needs to exist
             mkdirs()
         }
         val zip = File(outDir, "${safeFileName(project.name)}.foleyrec.zip")
-        val manifest = project.copy(video = project.video.copy(deviceUri = ""))
-        ZipOutputStream(zip.outputStream().buffered()).use { out ->
-            out.putNextEntry(ZipEntry(MANIFEST_FILE))
-            out.write(FoleyJson.encodeToString(Project.serializer(), manifest).toByteArray())
-            out.closeEntry()
-            for (take in project.takes) {
-                val wav = takeFile(project.id, take)
-                if (!wav.isFile) continue
-                out.putNextEntry(ZipEntry(take.file))
-                wav.inputStream().use { it.copyTo(out) }
+        val present = project.takes.filter { takeFile(project.id, it).isFile }
+        val exported = present.map { if (flac) it.copy(file = it.file.substringBeforeLast('.') + ".flac") else it }
+        val manifest = project.copy(video = project.video.copy(deviceUri = ""), takes = exported)
+        val scratch = File(context.cacheDir, "flac_tmp.flac")
+        try {
+            ZipOutputStream(zip.outputStream().buffered()).use { out ->
+                out.putNextEntry(ZipEntry(MANIFEST_FILE))
+                out.write(FoleyJson.encodeToString(Project.serializer(), manifest).toByteArray())
                 out.closeEntry()
+                for ((take, entry) in present.zip(exported)) {
+                    val wav = takeFile(project.id, take)
+                    val source = if (flac) scratch.also { Flac.fromWav(wav, it) } else wav
+                    out.putNextEntry(ZipEntry(entry.file))
+                    source.inputStream().use { it.copyTo(out) }
+                    out.closeEntry()
+                }
             }
+        } finally {
+            scratch.delete()
         }
         zip
     }

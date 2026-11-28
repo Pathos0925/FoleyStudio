@@ -26,7 +26,7 @@ from bpy_extras.io_utils import ImportHelper
 bl_info = {
     "name": "FoleyRec Import",
     "author": "FoleyRec",
-    "version": (1, 2, 0),
+    "version": (1, 3, 0),
     "blender": (4, 2, 0),
     "location": "File > Import > FoleyRec, and 3D Viewport > Sidebar > FoleyRec",
     "description": "Put sounds recorded with the FoleyRec phone app on speakers at the right frame",
@@ -34,6 +34,8 @@ bl_info = {
 }
 
 MANIFEST_NAME = "foleyrec.json"
+# The app shares takes as WAV, or as FLAC when "Share as FLAC" is on. Blender reads both.
+AUDIO_EXTENSIONS = (".wav", ".flac")
 SUPPORTED_VERSION = 1
 
 # Custom properties that tie a speaker / strip back to the take it came from, so a
@@ -68,7 +70,7 @@ def _take_parts(take):
     parts = [p for p in rel.split("/") if p]
     if not parts or rel.startswith("/") or ":" in rel or any(p == ".." for p in parts):
         return None
-    if not parts[-1].lower().endswith(".wav"):
+    if not parts[-1].lower().endswith(AUDIO_EXTENSIONS):
         return None
     return parts
 

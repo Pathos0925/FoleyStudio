@@ -492,7 +492,7 @@ private fun Controls(vm: EditorViewModel, ui: EditorUi, actions: EditorActions) 
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth()) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                RecordButton(ui.rec, enabled = ui.rec != RecState.Saving && (ready || !idle), onClick = actions.onRecord)
+                RecordButton(active = !idle, enabled = ui.rec != RecState.Saving && (ready || !idle), onClick = actions.onRecord)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     when (ui.rec) {
@@ -658,9 +658,9 @@ private fun CueJumpButton(glyph: String, description: String, enabled: Boolean, 
     }
 }
 
+/** The big red button, shared with the plain recorder. [active] shows the stop square. */
 @Composable
-private fun RecordButton(rec: RecState, enabled: Boolean, onClick: () -> Unit) {
-    val active = rec != RecState.Idle
+fun RecordButton(active: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .size(76.dp)
@@ -867,6 +867,7 @@ private fun SettingsDialog(settings: Settings, fps: Double, onFps: (Double) -> U
     var countdown by remember { mutableStateOf(settings.countdownSec > 0) }
     var raw by remember { mutableStateOf(settings.rawInput) }
     var hearTakes by remember { mutableStateOf(settings.playTakes) }
+    var flac by remember { mutableStateOf(settings.shareAsFlac) }
     var fpsText by remember { mutableStateOf(Timecode.formatFps(fps)) }
     var offsetText by remember { mutableStateOf(settings.defaultOffsetMs.toString()) }
     val fpsValue = fpsText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in 1.0..480.0 }
@@ -892,6 +893,10 @@ private fun SettingsDialog(settings: Settings, fps: Double, onFps: (Double) -> U
                 SettingSwitch("Raw microphone", "No automatic gain or noise suppression. Truer, but quieter.", raw) {
                     raw = it
                     settings.rawInput = it
+                }
+                SettingSwitch("Share as FLAC", FLAC_HELP, flac) {
+                    flac = it
+                    settings.shareAsFlac = it
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
@@ -928,7 +933,7 @@ private fun SettingsDialog(settings: Settings, fps: Double, onFps: (Double) -> U
 }
 
 @Composable
-private fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -11,9 +11,12 @@ An export is a zip named `<project>.foleyrec.zip`:
 
 ```
 foleyrec.json          the manifest
-takes/take_001.wav     one WAV per take: PCM, mono, 16-bit, 48 kHz
+takes/take_001.wav     one file per take: mono, 16-bit, 48 kHz
 takes/take_002.wav
 ```
+
+Takes are WAV (PCM), or FLAC (`takes/take_001.flac`) when the app's "Share as FLAC" setting
+is on. FLAC is lossless: the samples are identical, the files about half the size or less.
 
 The same layout unpacked into a folder is equally valid.
 
@@ -81,12 +84,12 @@ The same layout unpacked into a folder is equally valid.
 | --- | --- |
 | `id` | Stable take id. A take's audio never changes once recorded. |
 | `name`, `notes` | Free text. |
-| `file` | WAV path relative to the manifest, forward slashes. |
-| `start_ms` | **Video time at which sample 0 of the WAV was captured.** The source of truth. |
+| `file` | Path of the take's audio (`.wav` or `.flac`) relative to the manifest, forward slashes. |
+| `start_ms` | **Video time at which sample 0 of the audio was captured.** The source of truth. |
 | `start_frame` | `start_ms` as a zero-based video frame at `video.fps`: `round(start_ms * fps / 1000)`. Informational. |
-| `duration_ms` | Length of the WAV. |
+| `duration_ms` | Length of the audio. |
 | `offset_ms` | Manual nudge. Add it to `start_ms` when placing the sound. Positive is later. |
-| `sample_rate`, `channels`, `bit_depth` | Describe the WAV. |
+| `sample_rate`, `channels`, `bit_depth` | Describe the audio. |
 | `created_at` | ISO 8601, UTC. |
 | `muted` | Optional, default false. The take was muted in the app. The Blender add-on imports it as a muted speaker. |
 

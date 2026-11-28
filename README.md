@@ -7,6 +7,7 @@ the frame they belong to.
   the phone records. Every take remembers the exact video time it started at.
 - **Blender add-on** (`blender_addon/`): imports the takes as Speakers, each starting on the
   right frame.
+- **Sound recorder**: a second tab in the app for recording a sound on its own, with no video.
 - **Cue editor** (`tools/cue_editor/index.html`): a page you open on the computer to mark the
   moments that need a sound. The app then shows them coming, with a countdown.
 
@@ -31,7 +32,24 @@ See [PLAN.md](PLAN.md) for design decisions and the roadmap, and
 until you tap it again. Both work while the video is playing.
 
 Settings (⋮ menu): mute the video while recording (on by default, so its sound does not bleed
-into the take; turn off with headphones), 3-second countdown, raw microphone, frame rate.
+into the take; turn off with headphones), 3-second countdown, raw microphone, frame rate,
+share as FLAC.
+
+### Just recording a sound
+
+The **Sound recorder** tab on the front page is a plain recorder: press the red button, press
+it again to stop. Each sound is listed with its length and when it was made; tap ▶ to play it
+(with a scrub bar), the share icon to send it, and ⋮ to save it to a folder, rename or delete.
+
+Recording stops and saves if you switch tabs or leave the app; it does not carry on in the
+background.
+
+### WAV or FLAC
+
+Everything is recorded and kept on the phone as WAV. **Share as FLAC** (the gear on the front
+page, or Settings in a project) changes what is *sent*: exported takes and shared recordings
+go out as FLAC instead. FLAC is lossless, so the audio is bit-for-bit the same, and the files
+are typically a fifth to a half of the size. Blender reads both.
 
 ### Cues: knowing when to make the sound
 
@@ -62,7 +80,7 @@ Reacting to what you see always lands late. Cues let you see the moment coming.
 
 ### In Blender
 
-Install once: drag `dist/foleyrec_import-1.2.0.zip` onto the Blender window, or use
+Install once: drag `dist/foleyrec_import-1.3.0.zip` onto the Blender window, or use
 **Edit > Preferences > Get Extensions > ⌄ > Install from Disk**. Installing a newer zip the
 same way replaces the old version.
 

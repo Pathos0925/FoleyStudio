@@ -50,6 +50,11 @@ is a "nudge for new takes" setting to cancel it, and a per-take nudge (`offset_m
 **WAV, mono, 48 kHz, 16-bit.** Lossless, sample-accurate, loads everywhere, and the files are
 small enough (about 5.5 MB per minute) that compression is not worth the sync risk.
 
+**FLAC only on the way out.** Recordings stay WAV on the phone and are converted when shared,
+using Android's own FLAC encoder. A conversion problem can therefore never cost a recording,
+and nothing about recording or sync changes. The encoder streams, so it cannot write the
+file's length or checksum into its header; the app fills those in afterwards.
+
 **Parked on whole frames.** Pausing, stepping and releasing the scrub bar always land on an
 exact frame, so the frame number shown is the frame on screen and takes start on frame
 boundaries.
@@ -74,12 +79,15 @@ Done
 - [x] Blender add-on: speakers or sequencer strips, update-in-place, pack into .blend
 - [x] Blender sidebar panel listing imported sounds: click to select and jump, play, mute
 - [x] Mute and solo per take in the app; muted takes arrive muted in Blender
+- [x] Plain sound recorder tab: record, list, play with scrub bar, rename, share, save, delete
+- [x] FLAC as a sharing format for takes and recordings; Blender add-on reads FLAC takes
 - [x] Cue editor for the computer: event groups, frame-accurate markers, waveform, save/load
 - [x] Cues in the app: import, group picker, scrolling lane under the picture, 3-2-1 ring,
       jump to just before the previous / next cue
 - [x] Tests: timecode / WAV / manifest (JVM), add-on import and audio mixdown timing (Blender)
 
 Next, roughly in order of value
+- [ ] Recorder: keep recording with the screen off / in the background, pause and resume
 - [ ] Add and move cues on the phone itself (today they come from the cue editor)
 - [ ] Turn Blender timeline markers into a cue file from the add-on
 - [ ] Latency calibration helper: play a click, record it, measure the offset, set the nudge
@@ -105,6 +113,9 @@ burned into the picture and a click on every second in the sound:
 - Silent 30 fps 1080p footage (the usual Blender render) loads, steps and records correctly.
 - First-run microphone permission, landscape layout, settings, take preview, export.
 
+- Recorder and FLAC: sounds recorded in the recorder tab play back and share; a recording
+  shared as FLAC decodes (with ffmpeg) to exactly the WAV's samples, with the right length and
+  checksum in its header; a project exported as FLAC imports into Blender 5.2.
 - Cues: a file saved by the cue editor imports through the phone's file picker; the lane,
   countdown ring, group picker and cue-jump buttons work in portrait and landscape; mute and
   solo are shown and saved. The cue editor itself was driven through headless Chrome.

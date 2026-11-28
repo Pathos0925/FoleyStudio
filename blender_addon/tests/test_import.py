@@ -267,6 +267,48 @@ def test_muted_takes_arrive_muted(folder, tmp):
     assert by_name["Door slam"].mute is True and by_name["Footstep L"].mute is False
 
 
+def test_flac_takes(folder, tmp):
+    """An export shared as FLAC: same sounds, same frames, heard at the same times."""
+    import json
+    import aud
+    flac_dir = os.path.join(tmp, "flac_export")
+    os.makedirs(os.path.join(flac_dir, "takes"))
+    with open(os.path.join(folder, "foleyrec.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    for take in manifest["takes"]:
+        wav = os.path.join(folder, *take["file"].split("/"))
+        take["file"] = take["file"][:-4] + ".flac"
+        aud.Sound(wav).write(os.path.join(flac_dir, *take["file"].split("/")),
+                             aud.RATE_48000, aud.CHANNELS_MONO, aud.FORMAT_S16, aud.CONTAINER_FLAC, aud.CODEC_FLAC)
+    with open(os.path.join(flac_dir, "foleyrec.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f)
+    zip_path = os.path.join(tmp, "flac.foleyrec.zip")
+    with zipfile.ZipFile(zip_path, "w") as z:
+        for rel in ("foleyrec.json", "takes/take_001.flac", "takes/take_002.flac"):
+            z.write(os.path.join(flac_dir, *rel.split("/")), rel)
+
+    scene = reset()
+    scene.frame_end = 168
+    camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    assert bpy.ops.import_scene.foleyrec(filepath=zip_path, frame_zero=1, location='CAMERA') == {'FINISHED'}
+    step = scene.objects["Footstep L"]
+    assert os.path.basename(step.data.sound.filepath) == "take_001.flac"
+    assert close(strip_of(step).frame_start, 25.0)
+
+    out = os.path.join(tmp, "flac_mix.wav")
+    bpy.ops.sound.mixdown(filepath=out, container='WAV', codec='PCM', format='S16', accuracy=32)
+    with wave.open(out, "rb") as w:
+        rate, channels = w.getframerate(), w.getnchannels()
+        raw = w.readframes(w.getnframes())
+    samples = struct.unpack("<%dh" % (len(raw) // 2), raw)
+    first = first_sound_after(samples, rate, channels, 0.0)
+    second = first_sound_after(samples, rate, channels, 2.0)
+    assert first is not None and abs(first - 1.000) < 0.001, first
+    assert second is not None and abs(second - 4.335) < 0.001, second
+
+
 def test_rejects_foreign_files(tmp):
     reset()
     bogus = os.path.join(tmp, "other.json")
@@ -296,6 +338,7 @@ def main():
         test_audio_lands_at_the_recorded_time(folder, tmp)
         test_sidebar_list_and_click(folder)
         test_muted_takes_arrive_muted(folder, tmp)
+        test_flac_takes(folder, tmp)
         test_rejects_foreign_files(tmp)
         print("FOLEYREC TESTS PASSED (Blender %s)" % bpy.app.version_string)
     finally:

@@ -26,6 +26,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("play_takes", true)
         set(v) = prefs.edit().putBoolean("play_takes", v).apply()
 
+    /** Hand files to other apps as FLAC (lossless, about half the size) instead of WAV. */
+    var shareAsFlac: Boolean
+        get() = prefs.getBoolean("share_as_flac", false)
+        set(v) = prefs.edit().putBoolean("share_as_flac", v).apply()
+
     /** Offset applied to every new take, for phones whose recordings land consistently early/late. */
     var defaultOffsetMs: Int
         get() = prefs.getInt("default_offset_ms", 0)

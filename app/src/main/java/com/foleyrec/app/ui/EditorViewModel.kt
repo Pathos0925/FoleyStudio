@@ -719,7 +719,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             return null
         }
         return try {
-            store.exportZip(project)
+            store.exportZip(project, flac = settings.shareAsFlac)
         } catch (e: Exception) {
             say("Export failed: ${e.message}")
             null

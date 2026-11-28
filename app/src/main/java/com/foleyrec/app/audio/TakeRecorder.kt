@@ -45,6 +45,9 @@ class TakeRecorder(
     var failure: String? = null
         private set
 
+    /** Frames captured so far. Read from any thread. */
+    val capturedFrames: Long get() = framesRead.get()
+
     private var record: AudioRecord? = null
     private var worker: Thread? = null
     @Volatile private var running = false
