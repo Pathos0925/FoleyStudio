@@ -29,3 +29,6 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local test footage and exports
+test_recordings/
