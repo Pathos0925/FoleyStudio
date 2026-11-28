@@ -651,11 +651,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = player ?: return
         val project = _ui.value.project ?: return
         if (busy) return
-        val cues = project.visibleCues()
-        // The cue we are currently set up for sits CUE_LEAD_IN_MS ahead of the playhead.
-        val aimedAt = p.currentPosition + CUE_LEAD_IN_MS
-        val slack = (1000.0 / fps).toLong() + 1
-        val target = if (forward) cues.firstOrNull { it.timeMs > aimedAt + slack } else cues.lastOrNull { it.timeMs < aimedAt - slack }
+        // Where the video would be parked for each cue: its lead-in point, on a whole frame.
+        val parkFrames = project.visibleCues()
+            .map { Timecode.frameAt((it.timeMs - CUE_LEAD_IN_MS).coerceAtLeast(0), fps) }
+            .distinct()
+        val here = if (p.isPlaying) Timecode.frameDuringPlayback(p.currentPosition, fps) else Timecode.frameAt(p.currentPosition, fps)
+        val target = if (forward) parkFrames.firstOrNull { it > here } else parkFrames.lastOrNull { it < here }
         if (target == null) {
             say(if (forward) "No more cues after this" else "No cues before this")
             return
@@ -663,7 +664,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         cancelScrub()
         if (p.playWhenReady) p.pause()
         previewEndMs = null
-        seekToFrame(Timecode.frameAt((target.timeMs - CUE_LEAD_IN_MS).coerceAtLeast(0), fps))
+        seekToFrame(target)
     }
 
     fun deleteTake(take: Take) {
@@ -751,8 +752,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         /** How far before a cue the cue-jump buttons park the video. */
         const val CUE_LEAD_IN_MS = 2000L
 
-        /** Roughly the time between Compose drawing a frame and it being on the glass. */
-        const val DISPLAY_LEAD_MS = 25L
+        /**
+         * Time between Compose starting a frame and that frame being on the glass: about two
+         * refreshes at 60 Hz. An estimate - screenshots cannot settle it to better than a few
+         * tens of ms, and human anticipation is no finer than that.
+         */
+        const val DISPLAY_LEAD_MS = 35L
         const val SAVE_FAILED = "Couldn't save the project. Is the phone's storage full?"
     }
 }

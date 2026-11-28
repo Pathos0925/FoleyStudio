@@ -105,6 +105,13 @@ burned into the picture and a click on every second in the sound:
 - Silent 30 fps 1080p footage (the usual Blender render) loads, steps and records correctly.
 - First-run microphone permission, landscape layout, settings, take preview, export.
 
+- Cues: a file saved by the cue editor imports through the phone's file picker; the lane,
+  countdown ring, group picker and cue-jump buttons work in portrait and landscape; mute and
+  solo are shown and saved. The cue editor itself was driven through headless Chrome.
+
+Cue marker timing against the picture is an estimate (the markers are drawn 35 ms ahead to
+cover display delay). Screenshots could not pin it down more tightly than a few tens of ms.
+
 Not measured: how the *picture* lines up with the sound on the phone's display (the test above
 is sound against sound), and other phones. Display pipelines typically add one or two
 frames; the "nudge for new takes" setting exists for that.
