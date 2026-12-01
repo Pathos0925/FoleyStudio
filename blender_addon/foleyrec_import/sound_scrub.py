@@ -37,6 +37,8 @@ Scrub copy  ->  add / move / key speakers, add sound strips in the Sequencer
     and imports them. Nothing is saved in the original until you save it.
 
 Original file  ->  "Import Sounds" re-imports the last export at any time.
+    It also takes any other .blend (e.g. a scrub copy of an earlier version): a background
+    Blender exports that file's sounds to a temp folder, then they are imported here.
 
 FoleyStudio (the FoleyRec editor) can be linked live: see "FOLEYSTUDIO LINK" at the end.
 """
@@ -443,8 +445,29 @@ def cli():
         args = json.load(f)
     if args.get("chunk"):
         run_chunk(args)
+    elif args.get("export"):
+        run_export(args)
     else:
         run_build(args)
+
+
+def run_export(args):
+    """Background Blender on any .blend (a scrub copy or not): export its speakers and strips
+    to <args["out_stem"]>_sounds.* and write the outcome to args["result"]."""
+    import traceback
+    res = {"ok": False}
+    try:
+        scene = bpy.context.scene
+        original = scene.get(SRC_KEY) or bpy.data.filepath
+        path, n_s, n_t, warns = export_sounds(scene, original, args["out_stem"])
+        res = {"ok": True, "json": path, "speakers": n_s, "strips": n_t, "warnings": warns}
+    except Exception as e:
+        traceback.print_exc()
+        res = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+    with open(args["result"], "w") as f:
+        json.dump(res, f)
+    sys.stdout.flush()
+    os._exit(0)  # skip slow teardown of a huge file
 
 
 # ---------------------------------------------------------------- one stretch of frames
@@ -1406,8 +1429,9 @@ def _import_empties(scene, specs, loaded_act, fallback_coll, warnings):
             pass
 
 
-def export_sounds(scene, original):
-    blend_out, json_out = package_paths_for(original)
+def export_sounds(scene, original, out_stem=None):
+    """Write the package beside the original, or as <out_stem>_sounds.* when given."""
+    blend_out, json_out = package_paths_for(out_stem if out_stem else original)
     speakers = [o for o in scene.objects if o.type == 'SPEAKER']
     relink_sounds(original)
     ids = set()
@@ -1976,13 +2000,74 @@ class SSC_OT_export(bpy.types.Operator):
         return {'FINISHED'}
 
 
+_blend_import = {"proc": None, "result": None, "src": None, "log": None}
+
+
+def _import_msg(context, msg):
+    context.scene.sound_scrub.last_message = msg
+    print("Sound Scrub:", msg)
+
+
+def _start_blend_import(context, blend_path):
+    """Export the sounds of another .blend in a background Blender, then import them here."""
+    import tempfile
+    if _blend_import["proc"] is not None and _blend_import["proc"].poll() is None:
+        raise RuntimeError("Already reading sounds from " + os.path.basename(_blend_import["src"]))
+    work = tempfile.mkdtemp(prefix="sound_scrub_import_")
+    stem = os.path.join(work, os.path.splitext(os.path.basename(blend_path))[0])
+    args = {"export": True, "out_stem": stem, "result": os.path.join(work, "result.json")}
+    apath = os.path.join(work, "args.json")
+    with open(apath, "w") as f:
+        json.dump(args, f)
+    log = open(os.path.join(work, "export.log"), "w")
+    cmd = [bpy.app.binary_path, "-b", "-y", "--factory-startup", blend_path, "--python",
+           os.path.abspath(__file__), "--", "--sound-scrub-export", apath]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    _blend_import.update(proc=subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                               creationflags=flags),
+                         result=args["result"], src=blend_path, log=log)
+    remove_missing = context.scene.sound_scrub.remove_missing
+    started = time.time()
+
+    def poll():
+        proc = _blend_import["proc"]
+        if proc.poll() is None:
+            _import_msg(bpy.context, "Reading sounds from %s... %ds"
+                        % (os.path.basename(blend_path), time.time() - started))
+            return 1.0
+        _blend_import["log"].close()
+        _blend_import["proc"] = None
+        try:
+            with open(_blend_import["result"]) as f:
+                res = json.load(f)
+        except (OSError, ValueError):
+            res = {"ok": False, "error": "background Blender stopped (exit %s), see %s"
+                   % (proc.returncode, _blend_import["log"].name)}
+        if not res.get("ok"):
+            _import_msg(bpy.context, "Sound import failed: " + res.get("error", "?"))
+            return None
+        try:
+            n_s, n_t, warns = import_sounds(bpy.context, res["json"], remove_missing)
+            for w in res.get("warnings", []) + warns:
+                print("Sound Scrub:", w)
+            _import_msg(bpy.context, "Imported %d speakers, %d sound strips from %s"
+                        % (n_s, n_t, os.path.basename(blend_path)))
+        except Exception as e:
+            _import_msg(bpy.context, "Sound import failed: %s" % e)
+        for a in bpy.context.screen.areas if bpy.context.screen else ():
+            a.tag_redraw()
+        return None
+    bpy.app.timers.register(poll, first_interval=1.0)
+
+
 class SSC_OT_import(bpy.types.Operator):
-    """Bring the exported speakers and sound strips into this file (replaces ones with the same name)"""
+    """Bring speakers and sound strips into this file (replaces ones with the same name): from an
+    exported *_sounds.json, or straight from another .blend such as a scrub copy"""
     bl_idname = "sound_scrub.import_sounds"
     bl_label = "Import Sounds"
 
     filepath: StringProperty(subtype='FILE_PATH')
-    filter_glob: StringProperty(default="*_sounds.json", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*_sounds.json;*.blend", options={'HIDDEN'})
 
     def invoke(self, context, event):
         if bpy.data.filepath:
@@ -1994,8 +2079,25 @@ class SSC_OT_import(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def execute(self, context):
+        path = bpy.path.abspath(self.filepath)
+        if path.lower().endswith(".blend"):
+            if os.path.normcase(os.path.abspath(path)) == os.path.normcase(bpy.data.filepath):
+                self.report({'ERROR'}, "That is this file")
+                return {'CANCELLED'}
+            try:
+                _start_blend_import(context, path)
+            except Exception as e:
+                self.report({'ERROR'}, str(e))
+                return {'CANCELLED'}
+            msg = "Reading sounds from %s in the background..." % os.path.basename(path)
+            context.scene.sound_scrub.last_message = msg
+            self.report({'INFO'}, msg)
+            return {'FINISHED'}
+        if not path.lower().endswith(".json"):
+            self.report({'ERROR'}, "Pick a *_sounds.json export or a .blend")
+            return {'CANCELLED'}
         try:
-            n_s, n_t, warns = import_sounds(context, self.filepath,
+            n_s, n_t, warns = import_sounds(context, path,
                                             context.scene.sound_scrub.remove_missing)
         except Exception as e:
             self.report({'ERROR'}, str(e))
@@ -2995,7 +3097,8 @@ def fs_unregister():
 
 
 if __name__ == "__main__":
-    for _flag, _run in (("--sound-scrub-build", run_build), ("--sound-scrub-chunk", run_chunk)):
+    for _flag, _run in (("--sound-scrub-build", run_build), ("--sound-scrub-chunk", run_chunk),
+                        ("--sound-scrub-export", run_export)):
         if _flag in sys.argv:
             with open(sys.argv[sys.argv.index(_flag) + 1]) as _f:
                 _run(json.load(_f))
