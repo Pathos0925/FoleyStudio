@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "foleyrec_import"
-version = "1.5.0"
-name = "FoleyRec Import"
-tagline = "Place FoleyRec phone recordings on speakers at the right frame"
+version = "1.7.0"
+name = "FoleyRec"
+tagline = "Sounds on speakers at the right frame, scrub copies, live link"
 maintainer = "FoleyRec"
 type = "add-on"
 tags = ["Import-Export", "Animation"]
@@ -13,4 +13,5 @@ blender_version_min = "4.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Read FoleyRec exports and their WAV files from disk"
+files = "Read exports and sounds; write scrub copies and caches"
+network = "FoleyStudio and RemoteRender on this computer (127.0.0.1)"

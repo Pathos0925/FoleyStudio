@@ -1,0 +1,542 @@
+//! Drives the real app (video decoding, audio engine, background jobs) with simulated mouse and
+//! keyboard input, and checks the timeline does what the web editor does.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use eframe::egui::{self, pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2};
+use egui_kittest::Harness;
+
+use crate::app::App;
+
+/// The UI tests point the app's data folder at a folder of their own through an environment
+/// variable, so they run one at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn repo(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(path)
+}
+
+fn wait(h: &mut Harness<'_, App>, what: &str, done: impl Fn(&App) -> bool) {
+    for _ in 0..600 {
+        h.step();
+        if done(h.state()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn button(h: &Harness<'_, App>, pos: Pos2, pressed: bool, modifiers: Modifiers) {
+    h.event_modifiers(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers }, modifiers);
+}
+
+fn click(h: &mut Harness<'_, App>, pos: Pos2, modifiers: Modifiers) {
+    h.hover_at(pos);
+    h.step();
+    button(h, pos, true, modifiers);
+    h.step();
+    button(h, pos, false, modifiers);
+    h.step();
+    h.step();
+}
+
+fn drag(h: &mut Harness<'_, App>, from: Pos2, to: Pos2, modifiers: Modifiers) {
+    h.hover_at(from);
+    h.step();
+    button(h, from, true, modifiers);
+    h.step();
+    for i in 1..=8 {
+        let p = from + (to - from) * (i as f32 / 8.0);
+        if modifiers.any() {
+            h.event_modifiers(Event::PointerMoved(p), modifiers);
+        } else {
+            h.hover_at(p);
+        }
+        h.step();
+    }
+    button(h, to, false, modifiers);
+    h.step();
+    h.step();
+}
+
+fn clip_id(app: &App, name: &str) -> String {
+    app.p.clips.iter().find(|c| c.name == name).unwrap().id.clone()
+}
+
+#[test]
+fn timeline_interactions() {
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv"), dir.join("SphereBounceRender.foleyrec.zip")];
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video and the export's two sounds", |a| a.has_video() && a.p.clips.len() == 2);
+    h.step();
+    let fps = h.state().p.fps;
+    assert_eq!(fps, 24.0);
+    let cue_y = h.state().tl.rect.top() + 40.0;
+
+    // A click on the timeline parks on the frame under it.
+    let x = h.state().timeline_x(1.0 + 0.5 / fps);
+    click(&mut h, pos2(x, cue_y), Modifiers::NONE);
+    assert_eq!(h.state().cur_frame(), 24);
+
+    // M puts a cue on that frame.
+    h.key_press(Key::M);
+    h.step();
+    assert_eq!(h.state().p.groups[0].cues.iter().map(|c| c.time_ms).collect::<Vec<_>>(), vec![1000]);
+
+    // Dragging a sound moves it by whole frames; the video stays where it was.
+    let take2 = clip_id(h.state(), "Take 2");
+    let start = h.state().p.clip(&take2).unwrap().start_ms;
+    let r = h.state().clip_rect(&take2).unwrap();
+    let dx = h.state().timeline_x(5.0 / fps) - h.state().timeline_x(0.0);
+    drag(&mut h, r.center(), r.center() + vec2(dx, 0.0), Modifiers::NONE);
+    let p = &h.state().p;
+    assert_eq!(p.clip(&take2).unwrap().start_ms, p.ms_of_frame(p.frame_of_ms(start) + 5));
+    assert_eq!(h.state().cur_frame(), 24);
+
+    // Dragging the end edge of a block trims its tail to a frame boundary.
+    let take1 = clip_id(h.state(), "Take 1");
+    let r = h.state().clip_rect(&take1).unwrap();
+    let edge = pos2(r.right() - 2.0, r.center().y);
+    let to = pos2(h.state().timeline_x(1.5), r.center().y);
+    drag(&mut h, edge, to, Modifiers::NONE);
+    let c = h.state().p.clip(&take1).unwrap();
+    assert!(c.trim_out_ms > 0.0, "tail trimmed");
+    assert!((c.end_ms() - 1500.0).abs() < 0.5, "ends on the frame boundary at 1.5 s, got {}", c.end_ms());
+
+    // Ctrl+click two sounds, copy, park elsewhere, paste: two more, spaced as before.
+    // (Take 1 is selected after its trim; Ctrl+clicking it again would take it out, as on the page.)
+    assert_eq!(h.state().p.selected_clips(), vec![take1.clone()]);
+    let r2 = h.state().clip_rect(&take2).unwrap();
+    click(&mut h, r2.center(), Modifiers::CTRL);
+    assert_eq!(h.state().p.selected_clips().len(), 2);
+    h.event(Event::Copy);
+    h.step();
+    let x = h.state().timeline_x(1.75 + 0.5 / fps);
+    click(&mut h, pos2(x, cue_y), Modifiers::NONE);
+    h.event(Event::Paste(String::new()));
+    h.step();
+    assert_eq!(h.state().p.clips.len(), 4);
+    let pasted = h.state().p.selected_clips();
+    assert_eq!(pasted.len(), 2);
+    let starts: Vec<f64> = pasted.iter().map(|id| h.state().p.clip(id).unwrap().start_ms).collect();
+    assert_eq!(starts[0], h.state().p.ms_of_frame(42));
+
+    // Delete removes the selected (pasted) sounds.
+    h.key_press(Key::Delete);
+    h.step();
+    assert_eq!(h.state().p.clips.len(), 2);
+
+    // Shift+drag marks an In–Out range on frame boundaries.
+    let (a, b) = (h.state().timeline_x(0.5), h.state().timeline_x(1.0));
+    drag(&mut h, pos2(a, cue_y), pos2(b, cue_y), Modifiers::SHIFT);
+    let m = h.state().p.mark.expect("a range");
+    assert_eq!((m.in_ms, m.out_ms), (Some(500.0), Some(1000.0)));
+    h.key_press(Key::Escape);
+    h.step();
+    assert!(h.state().p.mark.is_none());
+
+    // Scrolling zooms in around the pointer.
+    h.hover_at(pos2(x, cue_y));
+    h.step();
+    h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 3.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE });
+    h.step();
+    let [v0, v1] = h.state().p.view;
+    assert!(v1 - v0 < 1.0, "zoomed in");
+
+    // Space plays (the audio clock drives the playhead) and parks on a frame when paused.
+    let before = h.state().cur_t;
+    h.state_mut().seek_frame(0);
+    h.key_press(Key::Space);
+    h.step();
+    assert!(h.state().playing);
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    h.key_press(Key::Space);
+    h.step();
+    let a = h.state();
+    assert!(!a.playing);
+    assert!(a.cur_t > 0.2, "played for a while (now {:.3}, was {before:.3})", a.cur_t);
+    let f = a.cur_frame();
+    assert!((a.cur_t - (f as f64 + 0.5) / fps).abs() < 1e-9, "parked in the middle of frame {f}");
+
+    // The draft is written in the data folder shortly after a change.
+    std::thread::sleep(Duration::from_millis(500));
+    h.step();
+    std::thread::sleep(Duration::from_millis(300));
+    let drafts: Vec<_> = std::fs::read_dir(data.join("drafts")).unwrap().flatten().collect();
+    assert_eq!(drafts.len(), 1, "one draft for the video");
+    let draft: serde_json::Value = serde_json::from_slice(&std::fs::read(drafts[0].path()).unwrap()).unwrap();
+    assert_eq!(draft["editor"]["clips"].as_array().unwrap().len(), 2);
+    assert_eq!(draft["groups"][0]["cues"][0]["time_ms"], 1000);
+
+    // ---------------------------------------------------------------- the palette
+    // A 4 s tone as the long recording.
+    let tone = crate::audio::AudioData { rate: 48000, channels: vec![(0..4 * 48000).map(|i| (i as f32 * 0.05).sin() * 0.25).collect()] };
+    let wav_path = data.join("tone.wav");
+    std::fs::write(&wav_path, crate::wav::wav_of(&tone, 0.0, 4.0, 16, 0.0, 0.0, 1.0).0).unwrap();
+    h.state_mut().load_palette_sounds(vec![wav_path]);
+    wait(&mut h, "the spectrogram", |a| a.palette.spec.is_some());
+    h.step();
+    let panel = h.state().palette.rect.expect("palette drawn");
+    // The spectrogram is the bottom 150 px of the panel, inside its 8 / 6 px margins.
+    let (left, right, y) = (panel.left() + 8.0, panel.right() - 8.0, panel.bottom() - 6.0 - 75.0);
+    let sx = |t: f64| left + (t / 4.0) as f32 * (right - left);
+    drag(&mut h, pos2(sx(1.0), y), pos2(sx(1.5), y), Modifiers::NONE);
+    let sel = h.state().palette.sel.expect("a pick");
+    assert!((sel[0] - 1.0).abs() < 0.01 && (sel[1] - 1.5).abs() < 0.01, "picked {sel:?}");
+
+    // Enter places the pick at the frame on screen, cut into a WAV of its own.
+    h.state_mut().seek_frame(12);
+    h.key_press(Key::Enter);
+    h.step();
+    let a = h.state();
+    assert_eq!(a.p.clips.len(), 3);
+    let placed = a.p.clip(a.p.selected_clip.as_ref().unwrap()).unwrap();
+    assert_eq!(placed.start_ms, 500.0);
+    assert!(placed.name.starts_with("tone 0:0"), "named after the recording: {}", placed.name);
+    assert!((placed.duration_ms() - (sel[1] - sel[0]) * 1000.0).abs() <= 1.0);
+    assert_eq!(a.settings.used.values().map(|v| v.len()).sum::<usize>(), 1, "used part remembered");
+
+    // With In and Out set, the pick takes exactly that length and fills the range.
+    h.state_mut().seek_frame(24);
+    h.key_press(Key::I);
+    h.step();
+    h.state_mut().seek_frame(35);
+    h.key_press(Key::O);
+    h.step();
+    let a = h.state();
+    assert_eq!(a.p.mark.map(|m| (m.in_ms, m.out_ms)), Some((Some(1000.0), Some(1500.0))));
+    let sel = a.palette.sel.unwrap();
+    assert!((sel[1] - sel[0] - 0.5).abs() < 1e-9, "pick fitted to the range: {sel:?}");
+    h.key_press(Key::Enter);
+    h.step();
+    let a = h.state();
+    assert_eq!(a.p.clips.len(), 4);
+    let filled = a.p.clip(a.p.selected_clip.as_ref().unwrap()).unwrap();
+    assert_eq!((filled.start_ms, filled.duration_ms()), (1000.0, 500.0));
+    assert!(a.p.mark.is_none(), "In and Out are cleared once filled");
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// Reads the state the Blender driver writes (see blender/test_link_driver.py).
+fn blender_state(work: &std::path::Path) -> serde_json::Value {
+    std::fs::read(work.join("state.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(serde_json::Value::Null)
+}
+
+fn wait_blender(h: &mut Harness<'_, App>, work: &std::path::Path, what: &str, done: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    for _ in 0..1000 {
+        h.step();
+        let st = blender_state(work);
+        if done(&st) {
+            return st;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let a = h.state();
+    let log = std::fs::read_to_string(work.join("blender.log")).unwrap_or_default() + &std::fs::read_to_string(work.join("blender.err")).unwrap_or_default();
+    let tail: String = log.lines().rev().take(25).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("
+");
+    panic!(
+        "timed out waiting for Blender: {what}; Blender's log ends:
+{tail}
+last state {}; notice {:?}; applied {:?}; link busy {:?}",
+        blender_state(work),
+        a.notice.as_ref().map(|n| n.text.clone()),
+        a.blender.applied,
+        a.busy
+    );
+}
+
+/// The real app and a real (background) Blender running Sound Scrub's FoleyStudio link, talking.
+#[test]
+fn blender_link() {
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let blender = std::env::var_os("FOLEYSTUDIO_BLENDER").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"));
+    if !blender.is_file() {
+        eprintln!("blender_link: no Blender at {} (set FOLEYSTUDIO_BLENDER), skipped", blender.display());
+        return;
+    }
+    let port = 7911u16;
+    let data = std::env::temp_dir().join(format!("foleystudio-link-{}", std::process::id()));
+    let work = data.join("blender");
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(data.join("settings.json"), format!("{{\"link_port\": {port}}}")).unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv"), dir.join("SphereBounceRender.foleyrec.zip")];
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video and its two sounds", |a| a.has_video() && a.p.clips.len() == 2);
+    assert!(h.state().link.is_some(), "listening: {:?}", h.state().link_error);
+
+    let driver = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("blender").join("test_link_driver.py");
+    let mut child = std::process::Command::new(&blender)
+        .args(["--background", "--factory-startup", "--python"])
+        .arg(&driver)
+        .arg("--")
+        .arg(port.to_string())
+        .arg(&work)
+        .stdout(std::fs::File::create(work.join("blender.log")).unwrap())
+        .stderr(std::fs::File::create(work.join("blender.err")).unwrap())
+        .spawn()
+        .expect("start Blender");
+    let foot = crate::model::Attach { object: "Rig".into(), bone: "foot.L".into() };
+    let head = crate::model::Attach { object: "Rig".into(), bone: "head".into() };
+    let hand = crate::model::Attach { object: "OtherRig".into(), bone: "hand.R".into() };
+    let (f2, h2, d2) = (foot.clone(), hand.clone(), head.clone());
+    wait(&mut h, "Blender to connect and list its bones", move |a| {
+        a.blender_connected() && a.blender.targets.contains(&f2) && a.blender.targets.contains(&h2) && a.blender.targets.contains(&d2)
+    });
+    assert_eq!(h.state().blender.fps, 24.0);
+
+    // Events (Take 1, and a copy that follows its own bone) follow the left foot; Hits (Take 2)
+    // go to a mix speaker on the head.
+    {
+        let a = h.state_mut();
+        let events = a.p.groups[0].id.clone();
+        a.p.groups[0].attach = Some(foot.clone());
+        let t1 = a.p.clips.iter().position(|c| c.name == "Take 1").unwrap();
+        a.p.clips[t1].group = events.clone();
+        let mut copy = a.p.clips[t1].duplicate();
+        copy.name = "Take 1 hand".into();
+        copy.start_ms = 1000.0;
+        copy.attach = Some(hand.clone());
+        a.p.clips.push(copy);
+        let hits = a.p.add_group(Some("Hits"));
+        let bus = a.p.add_bus(Some("Hits bus"));
+        a.p.buses[0].attach = Some(head.clone());
+        a.p.buses[0].gain_db = -6.0;
+        a.p.group_mut(&hits).unwrap().bus = bus;
+        let t2 = a.p.clips.iter().position(|c| c.name == "Take 2").unwrap();
+        a.p.clips[t2].group = hits;
+        a.changed();
+    }
+    let managed = |st: &serde_json::Value| -> Vec<serde_json::Value> {
+        st["speakers"].as_array().map(|a| a.iter().filter(|s| s["managed"] == true).cloned().collect()).unwrap_or_default()
+    };
+    let st = wait_blender(&mut h, &work, "three speakers from FoleyStudio", |st| managed(st).len() == 3);
+    let by = |name: &str| managed(&st).into_iter().find(|s| s["name"] == name).unwrap_or_else(|| panic!("no speaker {name} in {st}"));
+    // Every group has an empty; a group's speakers are its children, and the empty follows the group.
+    let empty = |st: &serde_json::Value, name: &str| st["empties"].as_array().and_then(|a| a.iter().find(|e| e["name"] == name).cloned()).unwrap_or_else(|| panic!("no empty {name} in {st}"));
+    let t1 = by("Take 1");
+    assert_eq!(t1["parent"], "Events", "a group's sound sits on the group's empty");
+    assert_eq!(t1["start"], 5.0, "208 ms at 24 fps lands on frame 5");
+    let ev = empty(&st, "Events");
+    assert_eq!((ev["parent"].as_str(), ev["parent_type"].as_str(), ev["parent_bone"].as_str()), (Some("Rig"), Some("BONE"), Some("foot.L")));
+    let hits_empty = empty(&st, "Hits");
+    assert_eq!(hits_empty["parent"], "Camera", "a group that follows nothing: its empty starts on the camera");
+    let copy = by("Take 1 hand");
+    assert_eq!(copy["parent"], "hand.R follower", "a bone not in the scene: the scrub copy's empty for it");
+    assert_eq!(copy["start"], 24.0);
+    let bus = by("Hits bus");
+    assert_eq!((bus["parent"].as_str(), bus["parent_bone"].as_str()), (Some("Rig"), Some("head")));
+    assert!(bus["sound"].as_str().unwrap().starts_with("Hits bus_"), "the mix is its own file");
+    assert!(st["speakers"].as_array().unwrap().iter().any(|s| s["name"] == "My speaker" && s["managed"] == false), "Blender's own speaker is left alone");
+    wait(&mut h, "Blender's speakers back in FoleyStudio", |a| a.blender.speakers.iter().filter(|s| s.managed).count() == 3);
+
+    // The empty is the user's once made: fixed by hand in Blender, it stays so through FoleyStudio's
+    // next changes, until the group's "Follows" is changed in FoleyStudio.
+    std::fs::write(work.join("hand"), "Events").unwrap();
+    wait_blender(&mut h, &work, "the empty constrained by hand", |st| empty(st, "Events")["constraints"] == 1);
+    let moved = empty(&blender_state(&work), "Events")["location"].clone();
+    {
+        let a = h.state_mut();
+        let t1 = a.p.clips.iter().position(|c| c.name == "Take 1").unwrap();
+        a.p.clips[t1].gain_db = -3.0;
+        a.changed();
+    }
+    let st_after = wait_blender(&mut h, &work, "the change sent", |st| managed(st).iter().any(|s| s["name"] == "Take 1" && (s["volume"].as_f64().unwrap() - 0.708).abs() < 0.01));
+    let ev = empty(&st_after, "Events");
+    assert_eq!((ev["constraints"].as_i64(), ev["location"].clone()), (Some(1), moved.clone()), "left as the user fixed it");
+    assert_eq!(ev["parent_bone"], "foot.L");
+    {
+        let a = h.state_mut();
+        a.p.groups[0].attach = Some(head.clone());
+        a.changed();
+    }
+    let st_re = wait_blender(&mut h, &work, "the empty on the head", |st| empty(st, "Events")["parent_bone"] == "head");
+    assert_eq!(managed(&st_re).iter().find(|s| s["name"] == "Take 1").unwrap()["parent"], "Events", "its speakers come along");
+    let sp = h.state().blender.speakers.iter().find(|s| s.name == "Take 1 hand").unwrap().parent.clone();
+    assert_eq!(sp, Some(hand.clone()), "reported by rig and bone, as in the original file");
+
+    // Frames both ways.
+    h.state_mut().seek_frame(12);
+    wait_blender(&mut h, &work, "Blender on frame 12", |st| st["frame"] == 12);
+    std::fs::write(work.join("goto"), "30").unwrap();
+    wait(&mut h, "FoleyStudio on frame 30", |a| a.cur_frame() == 30);
+
+    // Sound in Blender: its playback unmuted (and back).
+    assert_eq!(blender_state(&work)["use_audio"], false, "muted while FoleyStudio plays the sound");
+    h.state_mut().set_audio_in_blender(true);
+    wait_blender(&mut h, &work, "Blender playing the sound", |st| st["use_audio"] == true);
+    // A palette preview with video plays here even while Blender plays the sound: the picture
+    // moves through the In–Out range, and Play afterwards is Blender's again.
+    let tone = crate::audio::AudioData { rate: 48000, channels: vec![(0..2 * 48000).map(|i| (i as f32 * 0.05).sin() * 0.2).collect()] };
+    let wav_path = data.join("tone.wav");
+    std::fs::write(&wav_path, crate::wav::wav_of(&tone, 0.0, 2.0, 16, 0.0, 0.0, 1.0).0).unwrap();
+    h.state_mut().load_palette_sounds(vec![wav_path]);
+    wait(&mut h, "the spectrogram", |a| a.palette.spec.is_some());
+    {
+        let a = h.state_mut();
+        a.palette.sel = Some([0.0, 1.0]);
+        a.p.mark = Some(crate::model::Mark { in_ms: Some(a.p.ms_of_frame(6)), out_ms: Some(a.p.ms_of_frame(30)) });
+        a.fit_sel_to_mark(false);
+        assert!(a.engine_silent, "Blender plays the sound: the engine is silent");
+        a.toggle_preview();
+        assert!(a.palette.preview_with_video(), "previewing with the video");
+        assert!(!a.engine_silent, "the preview plays the placed sounds here too");
+    }
+    wait_blender(&mut h, &work, "Blender muted during the preview", |st| st["use_audio"] == false);
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    let f = h.state().cur_frame();
+    assert!(h.state().playing && f > 8, "the picture moves during the preview (frame {f})");
+    wait(&mut h, "the preview to end at Out", |a| a.palette.preview.is_none() && !a.playing);
+    assert!(h.state().cur_frame() >= 29, "it played to Out (frame {})", h.state().cur_frame());
+    assert!(!h.state().local_play);
+    assert!(h.state().engine_silent, "after the preview Blender plays the sound again");
+    wait_blender(&mut h, &work, "Blender playing the sound again", |st| st["use_audio"] == true);
+
+    h.state_mut().set_audio_in_blender(false);
+    wait_blender(&mut h, &work, "Blender muted again", |st| st["use_audio"] == false);
+
+    // Editing the mix makes a new file; removing its only sound removes the mix speaker.
+    let before = by("Hits bus")["sound"].as_str().unwrap().to_string();
+    {
+        let a = h.state_mut();
+        a.p.buses[0].gain_db = 0.0;
+        a.changed();
+    }
+    let st2 = wait_blender(&mut h, &work, "a new mix file", |st| managed(st).iter().any(|s| s["name"] == "Hits bus" && s["sound"].as_str() != Some(before.as_str())));
+    let _ = st2;
+    {
+        let a = h.state_mut();
+        let t2 = a.p.clips.iter().find(|c| c.name == "Take 2").unwrap().id.clone();
+        a.remove_clips(&[t2]);
+    }
+    wait_blender(&mut h, &work, "the mix speaker gone", |st| managed(st).len() == 2);
+
+    std::fs::write(work.join("stop"), "").unwrap();
+    let _ = child.wait();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// The small buttons in the side panel take real pointer clicks (a row's own "click to select"
+/// area must not swallow them): a sound's mute and delete, and a group's mute when it is not the
+/// highlighted group.
+#[test]
+fn side_panel_buttons_take_clicks() {
+    use egui_kittest::kittest::Queryable;
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-buttons-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), "{\"link_port\": 7913}").unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv"), dir.join("SphereBounceRender.foleyrec.zip")];
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video and its two sounds", |a| a.has_video() && a.p.clips.len() == 2);
+    // A second group: the first ("Events") is then not the highlighted one.
+    h.state_mut().p.add_group(Some("Hits"));
+    h.run_steps(3);
+
+    // Buttons by their icon, in the side panel, top to bottom.
+    let buttons = |h: &Harness<'_, App>, icon: crate::theme::Icon| -> Vec<Pos2> {
+        let mut v: Vec<Pos2> = h.query_all_by_label(&icon.0.to_string()).map(|n| n.rect().center()).filter(|p| p.x > 1440.0 - 384.0).collect();
+        v.sort_by(|a, b| a.y.total_cmp(&b.y));
+        v
+    };
+    // Volume icons: Events, Hits, then the two sounds.
+    let vol = buttons(&h, crate::theme::I_VOLUME);
+    assert_eq!(vol.len(), 4, "{vol:?}");
+    click(&mut h, vol[0], Modifiers::NONE);
+    assert!(h.state().p.groups[0].muted, "the group that is not highlighted mutes");
+    let first_sound = { let a = h.state(); let mut order: Vec<_> = a.p.clips.iter().collect(); order.sort_by(|x, y| x.start_ms.total_cmp(&y.start_ms)); order[0].id.clone() };
+    click(&mut h, vol[2], Modifiers::NONE);
+    assert!(h.state().p.clip(&first_sound).unwrap().muted, "a sound's mute button mutes it");
+
+    // The cards still take clicks on their empty parts: a sound row selects its sound, a group
+    // card highlights its group (just inside their left edge, clear of any control).
+    let edge = 1440.0 - 384.0 + 12.0 + 2.0;
+    let second_sound = { let a = h.state(); let mut order: Vec<_> = a.p.clips.iter().collect(); order.sort_by(|x, y| x.start_ms.total_cmp(&y.start_ms)); order[1].id.clone() };
+    h.state_mut().p.select_clips(&[]);
+    h.run_steps(2);
+    let vol = buttons(&h, crate::theme::I_MUTE).into_iter().chain(buttons(&h, crate::theme::I_VOLUME)).collect::<Vec<_>>();
+    let mut ys: Vec<f32> = vol.iter().map(|p| p.y).collect();
+    ys.sort_by(|a, b| a.total_cmp(b));
+    click(&mut h, pos2(edge, ys[3]), Modifiers::NONE);
+    assert_eq!(h.state().p.selected_clip.as_deref(), Some(second_sound.as_str()), "a click on a sound row selects it");
+    click(&mut h, pos2(edge, ys[0]), Modifiers::NONE);
+    let events = h.state().p.groups[0].id.clone();
+    assert_eq!(h.state().p.active.as_deref(), Some(events.as_str()), "a click on a group card highlights it");
+
+    // Delete icons: Events, Hits, then the two sounds; the last removes a sound.
+    let del = buttons(&h, crate::theme::I_DELETE);
+    assert_eq!(del.len(), 4, "{del:?}");
+    click(&mut h, *del.last().unwrap(), Modifiers::NONE);
+    assert_eq!(h.state().p.clips.len(), 1, "a sound's delete button removes it");
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// Diagnostic (needs a Blender window): play / pause while Blender plays the sound, before and
+/// after adding a sound. Run by hand: FOLEYSTUDIO_GUI_CLIENT=<script> cargo test gui_play -- --ignored --nocapture
+#[test]
+#[ignore]
+fn gui_play_with_sound_in_blender() {
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-gui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), "{\"link_port\": 7915, \"audio_in_blender\": true}").unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv")];
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video", |a| a.has_video());
+    let script = std::env::var("FOLEYSTUDIO_GUI_CLIENT").unwrap();
+    let mut child = std::process::Command::new(r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe")
+        .args(["--factory-startup", "--window-geometry", "0", "0", "640", "400", "--python", &script]).spawn().unwrap();
+    wait(&mut h, "Blender", |a| a.blender_connected() && a.blender.fps > 0.0);
+    let show = |h: &Harness<'_, App>, what: &str| {
+        let a = h.state();
+        eprintln!("{what:28} playing={} blender.playing={} frame={} blender.frame={} audio_in_blender={} notice={:?}",
+            a.playing, a.blender.playing, a.cur_frame(), a.blender.frame, a.audio_in_blender(), a.notice.as_ref().map(|n| n.text.clone()));
+    };
+    let run = |h: &mut Harness<'_, App>, ms: u64| { let t = std::time::Instant::now(); while t.elapsed().as_millis() < ms as u128 { h.step(); std::thread::sleep(Duration::from_millis(15)); } };
+    run(&mut h, 500); show(&h, "connected");
+    h.key_press(Key::Space); run(&mut h, 1200); show(&h, "after Space (play)");
+    h.key_press(Key::Space); run(&mut h, 600); show(&h, "after Space (pause)");
+    let take = repo("test_recordings/blender_sphere_bounce/foleyrec/SphereBounceRender/takes/take_001.wav");
+    h.state_mut().add_sounds(vec![take], None);
+    wait(&mut h, "the sound", |a| a.p.clips.len() == 1);
+    run(&mut h, 1500); show(&h, "after adding a sound");
+    h.key_press(Key::Space); run(&mut h, 1200); show(&h, "after Space (play) 2");
+    h.key_press(Key::Space); run(&mut h, 600); show(&h, "after Space (pause) 2");
+    h.state_mut().seek_frame(5);
+    run(&mut h, 400);
+    for i in 0..4 {
+        h.key_press(Key::Space);
+        run(&mut h, 500);
+        show(&h, &format!("after toggle {}", i + 3));
+        assert_eq!(h.state().playing, i % 2 == 0, "Play / pause keeps working");
+        assert_eq!(h.state().blender.playing, i % 2 == 0, "Blender follows");
+    }
+    let _ = child.kill();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}

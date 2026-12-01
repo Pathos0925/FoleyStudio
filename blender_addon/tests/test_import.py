@@ -277,6 +277,78 @@ def test_muted_takes_arrive_muted(folder, tmp):
     assert by_name["Door slam"].mute is True and by_name["Footstep L"].mute is False
 
 
+def crossing_rate(samples, rate, channels, from_s, to_s):
+    """Zero crossings per second of the first channel between two times (twice the frequency)."""
+    part = samples[int(from_s * rate) * channels:int(to_s * rate) * channels:channels]
+    flips = sum(1 for a, b in zip(part, part[1:]) if (a < 0) != (b < 0))
+    return flips / (to_s - from_s)
+
+
+def test_volume_and_pitch_from_the_editor(folder, tmp):
+    import json
+    with open(os.path.join(folder, "foleyrec.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    # Footstep L (0.5 s) an octave up at half volume; Door slam (1.25 s) boosted by 6 dB.
+    manifest["takes"][0].update(volume=0.5, pitch=2.0)
+    manifest["takes"][1].update(volume=2.0, pitch=1.0)
+    adj_dir = os.path.join(tmp, "adjusted_export")
+    shutil.copytree(folder, adj_dir)
+    with open(os.path.join(adj_dir, "foleyrec.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f)
+    path = os.path.join(adj_dir, "foleyrec.json")
+
+    scene = reset()
+    scene.frame_end = 168
+    camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    assert bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, location='CAMERA') == {'FINISHED'}
+    step, slam = scene.objects["Footstep L"], scene.objects["Door slam"]
+    assert close(step.data.volume, 0.5) and close(step.data.pitch, 2.0)
+    assert close(slam.data.volume, 1.0), "speakers stop at 100%"
+    assert close(strip_of(step).frame_end - strip_of(step).frame_start, 6.0), "twice as fast is half as long"
+
+    # In the mix: the footstep is an octave higher, half as loud, and over in half the time.
+    out = os.path.join(tmp, "mix_adjusted.wav")
+    assert bpy.ops.sound.mixdown(filepath=out, container='WAV', codec='PCM', format='S16', accuracy=32) == {'FINISHED'}
+    with wave.open(out, "rb") as w:
+        rate, channels = w.getframerate(), w.getnchannels()
+        raw = w.readframes(w.getnframes())
+    samples = struct.unpack("<%dh" % (len(raw) // 2), raw)
+    step_rate = crossing_rate(samples, rate, channels, 1.02, 1.22)
+    slam_rate = crossing_rate(samples, rate, channels, 4.4, 5.4)
+    assert abs(step_rate / slam_rate - 2.0) < 0.05, (step_rate, slam_rate)
+    step_peak = max(abs(v) for v in samples[int(1.02 * rate) * channels:int(1.22 * rate) * channels])
+    slam_peak = max(abs(v) for v in samples[int(4.4 * rate) * channels:int(5.4 * rate) * channels])
+    assert abs(step_peak / slam_peak - 0.5) < 0.05, (step_peak, slam_peak)
+    quiet = samples[int(1.28 * rate) * channels:int(1.5 * rate) * channels]
+    assert max(abs(v) for v in quiet) < 200, "the footstep should be over after 0.25 s"
+
+    # A phone export has no volume or pitch: re-importing it leaves Blender's settings alone.
+    step.data.pitch = 1.5
+    assert bpy.ops.import_scene.foleyrec(filepath=os.path.join(folder, "foleyrec.json"), frame_zero=1) == {'FINISHED'}
+    assert close(step.data.pitch, 1.5) and close(step.data.volume, 0.5)
+    assert close(strip_of(step).frame_end - strip_of(step).frame_start, 8.0)
+
+    # Sequencer strips: the boost is kept, and the pitch is a retime to a whole-frame length.
+    scene = reset()
+    assert bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, target='SEQUENCER') == {'FINISHED'}
+    by_name = {s.name: s for s in foleyrec_import._strips_of(scene.sequence_editor)}
+    assert close(by_name["Door slam"].volume, 2.0) and close(by_name["Footstep L"].volume, 0.5)
+    assert by_name["Footstep L"].frame_final_duration == 6, by_name["Footstep L"].frame_final_duration
+    assert by_name["Door slam"].frame_final_duration == 30
+    assert foleyrec_import._strip_start_frame(by_name["Footstep L"]) == 25
+    scene.frame_end = 168
+    out = os.path.join(tmp, "mix_strips.wav")
+    assert bpy.ops.sound.mixdown(filepath=out, container='WAV', codec='PCM', format='S16', accuracy=32) == {'FINISHED'}
+    with wave.open(out, "rb") as w:
+        rate, channels = w.getframerate(), w.getnchannels()
+        raw = w.readframes(w.getnframes())
+    samples = struct.unpack("<%dh" % (len(raw) // 2), raw)
+    ratio = crossing_rate(samples, rate, channels, 1.02, 1.22) / crossing_rate(samples, rate, channels, 4.4, 5.4)
+    assert abs(ratio - 2.0) < 0.05, ratio
+
+
 def test_flac_takes(folder, tmp):
     """An export shared as FLAC: same sounds, same frames, heard at the same times."""
     import json
@@ -406,6 +478,85 @@ def test_event_groups_become_parents(folder, tmp):
     assert scene.objects["Footstep L"].parent is None
 
 
+def write_float_wav(path, seconds, rate=48000, channels=2):
+    """A 32-bit float WAV, as the PC editor writes a group mix."""
+    n = int(seconds * rate)
+    data = b"".join(struct.pack("<f", 0.3 * math.sin(i / 12.0)) * channels for i in range(n))
+    header = (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE" + b"fmt " +
+              struct.pack("<IHHIIHH", 16, 3, channels, rate, rate * channels * 4, channels * 4, 32) +
+              b"data" + struct.pack("<I", len(data)))
+    with open(path, "wb") as f:
+        f.write(header + data)
+
+
+def test_group_mixdown(folder, tmp):
+    """A group mixed down in the PC editor replaces its speakers with one, and back again."""
+    import json
+    with open(os.path.join(folder, "foleyrec.json"), encoding="utf-8") as f:
+        separate = json.load(f)
+    separate["cue_groups"] = [{"id": "g1", "name": "Footsteps", "color": "#F5A524", "cues": []}]
+    for take in separate["takes"]:
+        take["group"] = "g1"
+    ids = [t["id"] for t in separate["takes"]]
+    mix_dir = os.path.join(tmp, "mix_export")
+    shutil.copytree(folder, mix_dir)
+    write_float_wav(os.path.join(mix_dir, "takes", "Footsteps_mix_0badf00d.wav"), 4.6)
+    mixed = dict(separate, takes=[{
+        "id": "mix-g1", "name": "Footsteps mix", "file": "takes/Footsteps_mix_0badf00d.wav",
+        "start_ms": 1000, "start_frame": 24, "duration_ms": 4583, "offset_ms": 0,
+        "created_at": "2026-11-29T00:00:00Z", "notes": "Mix of 2 sounds", "muted": False,
+        "volume": 1, "pitch": 1, "group": "g1", "mixed": ids,
+        "sample_rate": 48000, "channels": 2, "bit_depth": 32,
+    }])
+    path = os.path.join(mix_dir, "foleyrec.json")
+
+    def save(manifest):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f)
+
+    scene = reset()
+    save(separate)
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    assert sorted(o.name for o in speakers()) == ["Door slam", "Footstep L"]
+
+    # Mixed down: the group's two speakers give way to one, under the same group object.
+    save(mixed)
+    assert bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1) == {'FINISHED'}
+    assert [o.name for o in speakers()] == ["Footsteps mix"], [o.name for o in speakers()]
+    mix = speakers()[0]
+    assert mix.parent == scene.objects["Footsteps"]
+    assert mix["foleyrec_mixed"] == ",".join(ids)
+    assert close(strip_of(mix).frame_start, 25.0)
+    assert not [s for s in bpy.data.speakers if s.users == 0], "removed speakers leave no data behind"
+
+    # Importing the same mix again changes nothing.
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    assert [o.name for o in speakers()] == ["Footsteps mix"]
+
+    # Split up again in the editor: the separate speakers come back and the mix goes.
+    save(separate)
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1)
+    assert sorted(o.name for o in speakers()) == ["Door slam", "Footstep L"]
+
+    # With updating off, nothing is removed.
+    save(mixed)
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, replace_existing=False)
+    assert sorted(o.name for o in speakers()) == ["Door slam", "Footstep L", "Footsteps mix"]
+
+    # The float WAV of a mix plays: mix the scene down and listen for it at 1.0 s.
+    scene = reset()
+    scene.frame_start, scene.frame_end = 1, 72
+    bpy.ops.import_scene.foleyrec(filepath=path, frame_zero=1, target='SEQUENCER')
+    out = os.path.join(tmp, "mix_check.wav")
+    assert bpy.ops.sound.mixdown(filepath=out, container='WAV', codec='PCM', format='S16', accuracy=32) == {'FINISHED'}
+    with wave.open(out, "rb") as w:
+        rate, channels = w.getframerate(), w.getnchannels()
+        raw = w.readframes(w.getnframes())
+    samples = struct.unpack("<%dh" % (len(raw) // 2), raw)
+    heard = first_sound_after(samples, rate, channels, 0.0)
+    assert heard is not None and abs(heard - 1.0) < 0.002, heard
+
+
 def test_rejects_foreign_files(tmp):
     reset()
     bogus = os.path.join(tmp, "other.json")
@@ -436,8 +587,10 @@ def main():
         test_audio_lands_at_the_recorded_time(folder, tmp)
         test_sidebar_list_and_click(folder)
         test_muted_takes_arrive_muted(folder, tmp)
+        test_volume_and_pitch_from_the_editor(folder, tmp)
         test_flac_takes(folder, tmp)
         test_event_groups_become_parents(folder, tmp)
+        test_group_mixdown(folder, tmp)
         test_rejects_foreign_files(tmp)
         print("FOLEYREC TESTS PASSED (Blender %s)" % bpy.app.version_string)
     finally:

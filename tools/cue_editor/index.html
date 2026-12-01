@@ -28,6 +28,9 @@
   button.ghost { background: none; border-color: transparent; padding: 4px 6px; color: var(--dim); }
   button.ghost:hover:not(:disabled) { color: var(--text); border-color: var(--line); }
   button.ghost.on { color: var(--red); border-color: var(--red); }
+  button.ghost.mix { font-size: 12px; }
+  button.ghost.mix.on { color: var(--teal); border-color: var(--teal); }
+  .group.gmuted .gh input[type=text] { color: var(--dim); text-decoration: line-through; }
   :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
   input[type=text], input[type=number], select {
     background: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-width: 0;
@@ -94,12 +97,58 @@
   .clip { padding: 6px 8px; }
   .clip .row { display: flex; align-items: center; gap: 6px; }
   .clip .row + .row { margin-top: 4px; }
+  .clip .fades input[type=number] { width: 72px; margin-left: 4px; }
   .clip input[type=text] { flex: 1; }
   .clip input[type=number] { width: 78px; }
   .clip select { flex: 1; }
   .clip .len { color: var(--dim); font-size: 12px; white-space: nowrap; }
   .clip.muted input[type=text] { color: var(--dim); text-decoration: line-through; }
+  .clip .adj label { flex: 1; display: flex; align-items: center; gap: 8px; }
+  .clip .adj label span { width: 34px; }
+  .clip input[type=range] { flex: 1; min-width: 0; accent-color: var(--teal); }
+  .clip .adj button { min-width: 74px; text-align: right; font-size: 12px; }
+  .clip .adj button.changed { color: var(--teal); }
   .empty { color: var(--dim); padding: 4px 6px; margin: 0; }
+
+  .recent { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .recent .label { color: var(--dim); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; flex: none; }
+  .recent .chips { display: flex; gap: 6px; overflow-x: auto; min-width: 0; flex: 1; padding-bottom: 2px; scrollbar-width: thin; }
+  :is(.recent, .pshelf) .chip { display: inline-flex; align-items: center; flex: none; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-hi); }
+  :is(.recent, .pshelf) .chip:hover { border-color: #5a606c; }
+  :is(.recent, .pshelf) .chip button { background: none; border: none; border-radius: 999px; padding: 3px 4px 3px 10px; font-size: 13px;
+    max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :is(.recent, .pshelf) .chip button.x { padding: 3px 9px 3px 4px; color: var(--dim); }
+  :is(.recent, .pshelf) .chip button.x:hover { color: var(--text); }
+  :is(.recent, .pshelf) .chip kbd { margin-right: 6px; }
+  .recent .empty { padding: 3px 0; font-size: 13px; }
+  .recent .autofade { flex: none; display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 13px; cursor: pointer; }
+  .recent .autofade input[type=checkbox] { accent-color: var(--teal); margin: 0; }
+  .recent .autofade input[type=number] { width: 58px; padding: 2px 6px; }
+
+  header button.on { border-color: var(--teal); color: var(--teal); }
+  .transport .mark { color: var(--teal); font-size: 12px; }
+  .palette { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; flex: none; }
+  .palette .pbar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; flex-wrap: wrap; }
+  .palette .label { color: var(--dim); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  .palette .pname { max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .palette .psel { color: var(--dim); font-size: 12px; }
+  .palette .spacer { flex: 1; }
+  .palette .pgroup { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .palette .pgroup:last-child { margin-left: auto; }   /* Preview / Place stay on the right when the bar wraps */
+  .palette .reuse { color: #F5A524; font-size: 12px; border: 1px solid rgba(245,165,36,.5); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .palette .reuse.now { background: #F5A524; color: #1a1300; font-weight: 600; }
+  #paletteForget { font-size: 12px; }
+  .pshelf { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 8px 6px; }
+  .pshelf .chip.on { border-color: var(--teal); }
+  .pshelf .chip.on button:first-child { color: var(--teal); }
+  .palette .pboost { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 13px; }
+  .palette .pboost input { width: 110px; accent-color: var(--teal); }
+  #paletteBoostReset { min-width: 70px; text-align: right; font-size: 12px; }
+  #paletteBoostReset.changed { color: var(--teal); }
+  .palette .peak { color: var(--dim); font-size: 12px; min-width: 9ch; }
+  .palette .peak.clip { color: var(--red); font-weight: 600; }
+  canvas#spectro { width: 100%; height: 150px; display: block; background: #000; border-radius: 0 0 8px 8px; cursor: crosshair; touch-action: none; }
+  body.dragging .palette { outline: 2px dashed var(--teal); outline-offset: -4px; }
 
   @media (max-width: 900px) {
     main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 45%; }
@@ -111,8 +160,11 @@
 <header>
   <h1>FoleyRec Editor</h1>
   <span class="file" id="fileName"></span>
+  <button id="newSession" title="Start over with an empty editor: no video, cues, sounds or palette sounds (the Recent list stays)">New session</button>
   <button id="openVideo">Open video…</button>
-  <button id="openFile" disabled title="Load a cue file (.json), or a FoleyRec export (.zip) from the phone or saved here before">Load…</button>
+  <button id="paletteToggle" title="Sound palette: load a long recording, see it as a spectrogram and place parts of it on the timeline">Palette</button>
+  <button id="openFile" title="Load a session (.foleysession.zip), a cue file (.json), or a FoleyRec export (.zip) from the phone or saved here before">Load…</button>
+  <button id="saveSession" disabled title="Everything here (cues, sounds and their settings) in one file, to pick up later with Load… (Ctrl+S)">Save session</button>
   <button id="save" disabled title="Cue file for the phone app (Import cues…)">Save cues</button>
   <button id="saveProject" class="primary" disabled title="A .foleyrec.zip of the sounds placed here, for File > Import > FoleyRec in Blender">Save for Blender</button>
   <input type="file" id="videoInput" accept="video/*,.mkv,.mov" hidden>
@@ -142,7 +194,19 @@
       </label>
     </div>
 
-    <canvas id="timeline" aria-label="Timeline: click or drag to scrub, drag a sound to move it, scroll to zoom"></canvas>
+    <div class="recent" id="recent" hidden>
+      <span class="label">Recent</span>
+      <div class="chips" id="recentChips"></div>
+      <label class="autofade" title="When on, trimming a sound by dragging its start or end edge also fades that end in or out, so the cut does not click">
+        <input type="checkbox" id="autoFade"> Auto fade
+        <input type="number" id="autoFadeMs" class="mono" min="1" max="1000" step="1" value="10" aria-label="Fade length (ms)"> ms
+      </label>
+      <label class="autofade" title="When on, each sound added (a file, a Recent sound or a palette pick) gets a new event group of its own, named after it, instead of going into the highlighted group">
+        <input type="checkbox" id="ownGroup"> Own groups
+      </label>
+    </div>
+
+    <canvas id="timeline" aria-label="Timeline: click or drag to scrub, drag a sound to move it, drag a sound's edge to trim it, scroll to zoom, middle-drag or Shift+scroll to pan"></canvas>
 
     <div class="transport">
       <button data-step-ms="-1000" title="Back one second (Shift+←)">−1 s</button>
@@ -153,13 +217,46 @@
       <select id="speed" title="Playback speed" aria-label="Playback speed">
         <option value="0.25">¼ speed</option><option value="0.5">½ speed</option><option value="1" selected>Full speed</option>
       </select>
+      <button id="markIn" disabled title="Mark In at this frame (I). Shift+drag on the timeline marks a range.">In</button>
+      <button id="markOut" disabled title="Mark Out at the end of this frame (O)">Out</button>
+      <button id="markInfo" class="ghost mono mark" hidden title="Clear In and Out (Esc)"></button>
       <span class="spacer"></span>
       <button id="addSound" title="Place sound files at this frame, in the highlighted group (A)" disabled>+ Sound here</button>
       <button id="addCue" class="primary" title="Add a cue here to the highlighted group (M)" disabled>+ Cue here</button>
     </div>
+    <div class="palette" id="palette" hidden>
+      <div class="pbar">
+        <span class="label">Palette</span>
+        <button id="paletteLoad" title="Add long sound files to pick parts from (or drop them on this panel). Each one gets a tab below; switch with the tabs or Alt+1–9.">Load sound…</button>
+        <span class="pname" id="paletteName"></span>
+        <span class="psel mono" id="paletteSel"></span>
+        <span class="reuse" id="paletteReuse" hidden title="Part of this pick has been used before (the amber strip along the top: bright is on this video's timeline now)"></span>
+        <button class="ghost" id="paletteForget" hidden title="Forget which parts of this recording have been used (clears the amber strip)">forget used</button>
+        <span class="spacer"></span>
+        <span class="pgroup">
+        <label class="pboost" title="Volume boost for the pick: heard in Preview and written into the part placed on the timeline">
+          boost <input type="range" id="paletteBoost" min="-12" max="24" step="0.5" value="0" aria-label="Palette boost (dB)">
+        </label>
+        <button class="ghost mono" id="paletteBoostReset" title="Back to the recording's own level">±0.0 dB</button>
+        <span class="peak mono" id="palettePeak"></span>
+        <button class="ghost" id="paletteBoostFit" disabled title="As loud as the pick can go without clipping">fit</button>
+        </span>
+        <span class="pgroup">
+        <button id="palettePreview" disabled title="Hear the picked part (P)">▶ Preview</button>
+        <button id="palettePlace" class="primary" disabled>Place at frame</button>
+        <button id="paletteClose" class="ghost" title="Hide the palette" aria-label="Hide the palette">✕</button>
+        </span>
+      </div>
+      <div class="pshelf" id="paletteShelf" hidden></div>
+      <canvas id="spectro" aria-label="Spectrogram of the palette sound: drag to pick a part, drag the pick to move it, drag its edges to resize, scroll to zoom, middle-drag, Alt+drag or Shift+scroll to pan"></canvas>
+      <input type="file" id="paletteInput" accept="audio/*,.wav,.flac,.mp3,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff" multiple hidden>
+    </div>
     <div class="keys">
+      <kbd>I</kbd> <kbd>O</kbd> mark In / Out (or <kbd>Shift</kbd>+drag the timeline; drag a bracket or the pick's edge to extend that side) · <kbd>P</kbd> preview the palette pick · <kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>9</kbd> switch palette sound · <kbd>Enter</kbd> place it · <kbd>Esc</kbd> clear In / Out ·
       <kbd>Space</kbd> play · <kbd>←</kbd> <kbd>→</kbd> frame · <kbd>Shift</kbd>+arrows second · <kbd>M</kbd> cue · <kbd>A</kbd> sound ·
-      <kbd>[</kbd> <kbd>]</kbd> previous / next cue · <kbd>Del</kbd> remove selected · <kbd>1</kbd>–<kbd>9</kbd> pick group · scroll on the timeline to zoom · drop sound files anywhere
+      <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd> place a recent sound · <kbd>Ctrl</kbd>+click or <kbd>Ctrl</kbd>+drag a box to select several sounds (<kbd>Ctrl</kbd>+<kbd>A</kbd> all) and drag them together ·
+      <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> copy, cut, paste the selected sounds at this frame · <kbd>Ctrl</kbd>+<kbd>S</kbd> save session ·
+      <kbd>[</kbd> <kbd>]</kbd> previous / next cue · <kbd>Del</kbd> remove selected · <kbd>1</kbd>–<kbd>9</kbd> pick group · drag a sound's edge to trim · scroll on the timeline to zoom · middle-drag, Alt+drag or Shift+scroll to pan · drop sound files anywhere
     </div>
   </section>
 
@@ -170,7 +267,7 @@
     </div>
     <div id="groups"><p class="empty">Open a video to start.</p></div>
     <div class="head">
-      <h2>Sounds</h2>
+      <h2 id="soundsHead">Sounds</h2>
       <button id="addSound2" disabled>+ Sound</button>
     </div>
     <div id="clips"></div>
@@ -194,11 +291,13 @@ const state = {
   active: null,        // id of the group new cues and sounds go to
   selected: null,      // selected cue: {group, index}
   clips: [],           // placed sounds, see addSounds()
-  selectedClip: null,  // id of the selected sound
+  selectedClip: null,  // id of the selected sound (the one last clicked)
+  picked: new Set(),   // ids of a selection of several sounds, see selectedClips()
   projectId: null,     // stable id of the export, so Blender updates instead of duplicating
   projectName: "",
   peaks: null,         // waveform of the video's own sound, 0..1
   view: [0, 1],        // visible part of the timeline as fractions of the duration
+  mark: null,          // In / Out range on the timeline: {in_ms, out_ms}, either can be null
   dirty: false,
 };
 
@@ -221,12 +320,26 @@ const nowMs = () => msOfFrame(frameOf(video.currentTime));
 
 function seekFrame(f) {
   if (!state.file) return;
+  scrubPending = null;   // an explicit seek replaces any drag position still waiting
   f = Math.min(lastFrame(), Math.max(0, f));
   // Aim at the middle of the frame so rounding can never land on a neighbour.
   video.currentTime = Math.min(duration(), (f + 0.5) / state.fps);
 }
 function seekMs(ms) { seekFrame(frameOfMs(ms)); }
 function stepFrames(n) { video.pause(); seekFrame(frameOf(video.currentTime) + n); }
+
+// Dragging: a new seek started before the last one finishes makes the browser throw the
+// unfinished one away, so a fast drag shows nothing until the mouse slows down. Instead,
+// while a seek is in flight only the newest position is kept, and it is sought as soon as
+// the picture lands. The picture keeps up with the pointer and always ends on its spot.
+let scrubPending = null;
+function scrubFrame(f) {
+  if (video.seeking) scrubPending = f;
+  else seekFrame(f);
+}
+video.addEventListener("seeked", () => {
+  if (scrubPending !== null) seekFrame(scrubPending);
+});
 
 // ------------------------------------------------------------------ messages
 
@@ -251,7 +364,7 @@ async function openVideo(file) {
   stopClips();
   if (video.src) URL.revokeObjectURL(video.src);
   state.file = { name: file.name, size: file.size };
-  Object.assign(state, { groups: [], active: null, selected: null, clips: [], selectedClip: null, peaks: null, view: [0, 1],
+  Object.assign(state, { groups: [], active: null, selected: null, clips: [], selectedClip: null, picked: new Set(), peaks: null, view: [0, 1], mark: null,
     dirty: false, frameBase: 0, projectId: null, projectName: file.name.replace(/\.[^.]+$/, "") });
   $("notice").hidden = true;
   $("drop").hidden = true;
@@ -267,8 +380,22 @@ async function openVideo(file) {
   // Unplayable (the error handler explains), or another video was opened meanwhile.
   if (!ok || token !== opening) return;
 
-  for (const id of ["openFile", "save", "saveProject", "addCue", "addGroup", "addSound", "addSound2"]) $(id).disabled = false;
+  for (const id of ["openFile", "save", "saveSession", "saveProject", "addCue", "addGroup", "addSound", "addSound2", "markIn", "markOut"]) $(id).disabled = false;
+  stopPreview();
+  renderMark();
   $("length").textContent = `of ${fmt(duration() * 1000)}`;
+  // A session opened before any video was waiting for this one: it takes the place of the draft.
+  const waiting = pendingSession;
+  pendingSession = null;
+  $("drop").querySelector("strong").textContent = "Drop a video here";
+  const wanted = waiting && (waiting.session.video || {}).file_name;
+  if (waiting && (!wanted || wanted === file.name || confirm(`The session you loaded was saved for “${wanted}”. Open it on “${file.name}” anyway?`))) {
+    await applySession(waiting);
+    if (token !== opening) return;
+    if (!state.projectId) state.projectId = newId(12);
+    loadWaveform(file);
+    return;
+  }
   const saved = await restoreDraft();
   if (token !== opening) return;
   if (!saved) { await detectFps(); if (token !== opening) return; addGroup("Events"); }
@@ -352,6 +479,8 @@ video.addEventListener("error", () => {
 const newId = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => (b % 36).toString(36)).join("");
 const uid = () => "g" + newId(6);
 const group = (id) => state.groups.find((g) => g.id === id);
+/** A sound is silent if it is muted itself or its group is: not heard here, and muted in Blender. */
+const isMuted = (c) => !!c.muted || !!(group(c.group) || {}).muted;
 
 function addGroup(name) {
   const g = { id: uid(), name: name || `Group ${state.groups.length + 1}`, color: PALETTE[state.groups.length % PALETTE.length], cues: [] };
@@ -416,6 +545,39 @@ let sharedAudio = null;
 const audioContext = () => sharedAudio || (sharedAudio = new (window.AudioContext || window.webkitAudioContext)());
 const clip = (id) => state.clips.find((c) => c.id === id);
 
+// Volume is kept in dB and pitch in semitones (what the sliders show); the export stores the
+// plain factors Blender uses. Pitch works like a speed change, so it also changes the length.
+const GAIN_DB = [-40, 12], PITCH_ST = [-24, 24];
+const gainOf = (c) => Math.pow(10, c.gain_db / 20);
+const rateOf = (c) => Math.pow(2, c.pitch_st / 12);
+// Trims are in the file's own time: how much of its head (in) and tail (out) is not played.
+// The audio itself is never cut here; "Save for Blender" writes trimmed files.
+const keptMs = (c) => Math.max(0, c.duration_ms - c.trim_in_ms - c.trim_out_ms);
+const playedMs = (c) => keptMs(c) / rateOf(c);
+const isTrimmed = (c) => c.trim_in_ms > 0.01 || c.trim_out_ms > 0.01;
+// Fades are in video (played) milliseconds: set by hand on any sound, or added by Auto fade
+// on a trimmed edge, where the cut would otherwise click. They are clamped so the two never
+// overlap.
+const fadesOf = (c) => {
+  const half = playedMs(c) / 2;
+  return { fadeIn: Math.min(half, c.fade_in_ms || 0), fadeOut: Math.min(half, c.fade_out_ms || 0) };
+};
+const hasFades = (c) => (c.fade_in_ms || 0) > 0 || (c.fade_out_ms || 0) > 0;
+const FADE_MAX_MS = 60000;
+const cleanFade = (v) => Math.min(FADE_MAX_MS, Math.max(0, Math.round(Number(v) || 0)));
+
+/** Sets both trims, kept inside the file (from saved data, so anything can come in). */
+function setTrim(c, trimIn, trimOut) {
+  c.trim_in_ms = Math.min(Math.max(0, Number(trimIn) || 0), c.duration_ms);
+  c.trim_out_ms = Math.min(Math.max(0, Number(trimOut) || 0), c.duration_ms - c.trim_in_ms);
+}
+const clampTo = ([lo, hi], v) => Math.min(hi, Math.max(lo, Math.round(v * 10) / 10));
+const dbOf = (volume) => (volume > 0 ? clampTo(GAIN_DB, 20 * Math.log10(volume)) : GAIN_DB[0]);
+const stOf = (pitch) => (pitch > 0 ? clampTo(PITCH_ST, 12 * Math.log2(pitch)) : 0);
+const signed = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(1);
+const gainText = (c) => `${signed(c.gain_db)} dB`;
+const pitchText = (c) => `${signed(c.pitch_st)} st`;
+
 /** Sample rate, channels and bit depth straight from a WAV header (other formats: null). */
 function wavInfo(buffer) {
   const v = new DataView(buffer);
@@ -440,7 +602,10 @@ async function makeClip(blob, fileName, fields) {
     id: "t" + newId(11),
     name: fileName.replace(/\.[^.]+$/, ""),
     fileName,
-    blob,
+    // A copy in memory, not the file picked or the loaded zip: the browser refuses to read a
+    // file again once it has changed or gone on disk (for example a session saved over the
+    // one it was loaded from), and saving reads every sound again.
+    blob: new Blob([bytes], { type: blob.type }),
     buffer: audio,
     peaks: peaksOf(audio, 240),
     duration_ms: Math.round(audio.duration * 1000),
@@ -448,8 +613,32 @@ async function makeClip(blob, fileName, fields) {
     start_ms: 0,
     group: "",
     muted: false,
+    gain_db: 0,
+    pitch_st: 0,
+    trim_in_ms: 0,
+    trim_out_ms: 0,
+    fade_in_ms: 0,
+    fade_out_ms: 0,
     notes: "",
   }, fields || {});
+}
+
+/** A new clip with the same audio and settings as `src` (no decoding), changed by `fields`. */
+function cloneClip(src, fields) {
+  return Object.assign({
+    id: "t" + newId(11), name: src.name, fileName: src.fileName, blob: src.blob, buffer: src.buffer, peaks: src.peaks,
+    duration_ms: src.duration_ms, info: src.info, start_ms: src.start_ms, group: src.group, muted: src.muted,
+    gain_db: src.gain_db, pitch_st: src.pitch_st, trim_in_ms: src.trim_in_ms, trim_out_ms: src.trim_out_ms,
+    fade_in_ms: src.fade_in_ms || 0, fade_out_ms: src.fade_out_ms || 0, notes: src.notes,
+  }, fields || {});
+}
+
+/** Puts a ready clip on the timeline, keeps its audio for the draft, and selects it. */
+function placeClip(c) {
+  state.clips.push(c);
+  audioStore.put(c.id, c.blob);
+  state.selectedClip = c.id; state.selected = null;
+  changed();
 }
 
 /** Places sound files on the timeline at `atMs` (default: the frame on screen), in the highlighted group. */
@@ -460,9 +649,11 @@ async function addSounds(files, atMs) {
   let added = null;
   for (const file of files) {
     try {
-      added = await makeClip(file, file.name, { start_ms: start, group: group(state.active) ? state.active : "" });
+      added = await makeClip(file, file.name, { start_ms: start });
+      added.group = groupForNew(added.name);
       state.clips.push(added);
-      audioStore.put(added.id, file);
+      audioStore.put(added.id, added.blob);
+      rememberRecent(added);
     } catch (_) { failed.push(file.name); }
   }
   if (added) { state.selectedClip = added.id; state.selected = null; changed(); }
@@ -473,20 +664,123 @@ function moveClipTo(c, frame) {
   c.start_ms = msOfFrame(Math.min(lastFrame(), Math.max(0, frame)));
 }
 
-function removeClip(c) {
-  state.clips = state.clips.filter((x) => x !== c);
-  if (state.selectedClip === c.id) state.selectedClip = null;
-  audioStore.del(c.id);
+// Trimming, like a trim in an editing program: the audio stays where it is in time and only
+// the edge moves. For the start edge, `from` is the clip as it was when the drag began, so
+// nothing drifts.
+// Edges sit on whole frames, except where the file itself begins or ends.
+const frameMs = () => 1000 / state.fps;
+
+/** Moves the start edge to `frame`: later trims the head off, earlier brings it back. */
+function trimStartTo(c, from, frame) {
+  const rate = rateOf(c);
+  const fileStart = from.start_ms - from.trim_in_ms / rate;   // video time of the file's first sample
+  const end = from.start_ms + (c.duration_ms - from.trim_in_ms - from.trim_out_ms) / rate;
+  const first = Math.max(0, frameOfMs(Math.max(0, fileStart)));
+  const last = Math.max(frameOfMs(from.start_ms), Math.floor((end - frameMs()) * state.fps / 1000 + 1e-6));   // keep a frame
+  const start = msOfFrame(Math.min(last, Math.max(first, frame)));
+  c.start_ms = start;
+  setTrim(c, (start - fileStart) * rate, from.trim_out_ms);
+}
+
+// Auto fade: remembered in this browser, for every video.
+const autoFade = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem("foleyrec:autofade") || "null");
+    if (v && typeof v === "object") return { on: !!v.on, ms: Math.min(1000, cleanFade(v.ms)) || 10 };
+  } catch (_) { /* private window */ }
+  return { on: false, ms: 10 };
+})();
+$("autoFade").checked = autoFade.on;
+$("autoFadeMs").value = autoFade.ms;
+function storeAutoFade() {
+  autoFade.on = $("autoFade").checked;
+  autoFade.ms = Math.min(1000, cleanFade($("autoFadeMs").value)) || autoFade.ms;
+  $("autoFadeMs").value = autoFade.ms;
+  try { localStorage.setItem("foleyrec:autofade", JSON.stringify(autoFade)); } catch (_) {}
+}
+$("autoFade").onchange = $("autoFadeMs").onchange = storeAutoFade;
+
+// Own groups: remembered in this browser, for every video. When on, each sound added gets a
+// new group named after it instead of going into the highlighted one.
+const OWN_GROUPS_KEY = "foleyrec:own-groups";
+let ownGroups = (() => { try { return localStorage.getItem(OWN_GROUPS_KEY) === "1"; } catch (_) { return false; } })();
+$("ownGroup").checked = ownGroups;
+$("ownGroup").onchange = (e) => {
+  ownGroups = e.target.checked;
+  try { localStorage.setItem(OWN_GROUPS_KEY, ownGroups ? "1" : "0"); } catch (_) {}
+  renderRecent();
+};
+/** The group a sound being added goes to: a new one named `name` (Own groups), or the highlighted one. */
+function groupForNew(name) {
+  if (ownGroups) return addGroup(String(name || "").trim() || undefined).id;
+  return group(state.active) ? state.active : "";
+}
+
+/**
+ * After an edge is dragged, with Auto fade on: a cut end fades in or out over at least the
+ * Auto fade length (a longer fade set by hand stays), and an edge dragged back to the file's
+ * own start or end loses the fade Auto fade gave it. With Auto fade off, fades are left alone.
+ */
+function fadeEdge(c, mode) {
+  if (!autoFade.on) return;
+  const key = mode === "in" ? "fade_in_ms" : "fade_out_ms";
+  const cut = mode === "in" ? c.trim_in_ms > 0.01 : c.trim_out_ms > 0.01;
+  if (cut) c[key] = Math.max(c[key] || 0, autoFade.ms);
+  else if (c[key] === autoFade.ms) c[key] = 0;
+}
+
+/** Moves the end edge to frame boundary `frame`: earlier trims the tail off, later brings it back. */
+function trimEndTo(c, frame) {
+  const rate = rateOf(c);
+  const fileEnd = c.start_ms + (c.duration_ms - c.trim_in_ms) / rate;   // where the whole file would end
+  const end = Math.min(fileEnd, Math.max(c.start_ms + Math.min(frameMs(), fileEnd - c.start_ms), msOfFrame(frame)));
+  setTrim(c, c.trim_in_ms, end >= fileEnd - 0.01 ? 0 : c.duration_ms - c.trim_in_ms - (end - c.start_ms) * rate);
+}
+
+function removeClip(c) { removeClips([c]); }
+function removeClips(list) {
+  const gone = new Set(list), wasMulti = state.picked.has(state.selectedClip);
+  state.clips = state.clips.filter((x) => !gone.has(x));
+  for (const c of list) { state.picked.delete(c.id); audioStore.del(c.id); }
+  if (!clip(state.selectedClip)) {
+    // Out of a selection of several, the next one left becomes the one last clicked.
+    const left = wasMulti ? state.clips.find((x) => state.picked.has(x.id)) : null;
+    state.selectedClip = left ? left.id : null;
+  }
   changed();
   scheduleClips();
 }
 
 // Hearing the sounds: each clip is started against the video's clock when playback begins,
-// and all are restarted whenever the video jumps or changes speed.
-const sounding = new Set();
+// and all are restarted whenever the video jumps or changes speed (or a sound's pitch).
+const sounding = new Map();   // playing source node -> {c, gain node}
 function stopClips() {
-  for (const node of sounding) { try { node.stop(); } catch (_) {} }
+  for (const node of sounding.keys()) { try { node.stop(); } catch (_) {} }
   sounding.clear();
+}
+/** A volume change is heard at once (a sound with fades is restarted to rebuild them). */
+function updateGain(c) {
+  if (hasFades(c)) { if ([...sounding.values()].some((s) => s.c === c)) scheduleClips(); return; }
+  for (const s of sounding.values()) if (s.c === c) s.gain.gain.value = gainOf(c);
+}
+/**
+ * Sets `param` to the clip's volume with its fades, for playback that is at video time `t`
+ * (seconds) at audio-clock time `now`, the video running at `rate`.
+ */
+function fadeEnvelope(param, c, t, now, rate) {
+  const full = gainOf(c), { fadeIn, fadeOut } = fadesOf(c);
+  if (!fadeIn && !fadeOut) { param.value = full; return; }
+  const start = c.start_ms / 1000, end = (c.start_ms + playedMs(c)) / 1000, fi = fadeIn / 1000, fo = fadeOut / 1000;
+  const level = (v) => full * Math.min(1, fi ? (v - start) / fi : 1, fo ? (end - v) / fo : 1);
+  const at = (v) => now + Math.max(0, v - t) / rate;   // audio-clock time of video time v
+  const from = Math.max(t, start);
+  param.setValueAtTime(Math.max(0, level(from)), at(from));
+  if (fi && from < start + fi) param.linearRampToValueAtTime(full, at(start + fi));
+  if (fo) {
+    const fadeFrom = Math.max(from, end - fo);
+    if (fadeFrom > from) param.setValueAtTime(Math.max(0, level(fadeFrom)), at(fadeFrom));
+    param.linearRampToValueAtTime(0, at(end));
+  }
 }
 function scheduleClips() {
   stopClips();
@@ -495,15 +789,19 @@ function scheduleClips() {
   if (ac.state === "suspended") ac.resume();
   const t = video.currentTime, rate = video.playbackRate || 1, now = ac.currentTime;
   for (const c of state.clips) {
-    if (c.muted || !c.buffer) continue;
-    const start = c.start_ms / 1000;
-    if (start + c.buffer.duration <= t) continue;
-    const node = ac.createBufferSource();
+    if (isMuted(c) || !c.buffer) continue;
+    const start = c.start_ms / 1000, pitch = rateOf(c), head = c.trim_in_ms / 1000, kept = keptMs(c) / 1000;
+    if (kept <= 0 || start + kept / pitch <= t) continue;
+    const node = ac.createBufferSource(), gain = ac.createGain();
     node.buffer = c.buffer;
-    node.playbackRate.value = rate;
-    node.connect(ac.destination);
-    if (start >= t) node.start(now + (start - t) / rate); else node.start(now, t - start);
-    sounding.add(node);
+    node.playbackRate.value = rate * pitch;
+    fadeEnvelope(gain.gain, c, t, now, rate);
+    node.connect(gain).connect(ac.destination);
+    // Offsets and lengths are in the file's own seconds, which pass `pitch` times faster than
+    // the video's. Only the part between the trims is played.
+    if (start >= t) node.start(now + (start - t) / rate, head, kept);
+    else { const into = (t - start) * pitch; node.start(now, head + into, kept - into); }
+    sounding.set(node, { c, gain });
   }
 }
 for (const ev of ["playing", "seeked", "ratechange"]) video.addEventListener(ev, scheduleClips);
@@ -535,6 +833,150 @@ const audioStore = (() => {
     del: (id) => run("readwrite", (s) => s.delete(id)),
   };
 })();
+
+// ------------------------------------------------------------------ recently used sounds
+// Sound files added here are listed above the timeline (for every video), so one can be placed
+// again with a click. The list is in localStorage; each file's audio sits in the audio store
+// under "recent:<key>", apart from the placed sounds' copies. Using a sound does not reorder
+// the list, so its position (and Shift+number) stays put while working.
+
+const RECENT_MAX = 12, RECENT_KEY = "foleyrec:recent";
+const recent = {
+  list: (() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+      return Array.isArray(v) ? v.filter((r) => r && typeof r.key === "string") : [];
+    } catch (_) { return []; }
+  })(),
+  decoded: new Map(),   // key -> Promise of a clip to copy the audio from, so each file is decoded once
+};
+function saveRecent() {
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(recent.list)); } catch (_) { /* private window */ }
+  renderRecent();
+}
+/** Adds a newly added sound file to the front of the list (or leaves it where it is if listed). */
+function rememberRecent(c) {
+  const key = `${c.fileName}:${c.blob.size}`;
+  recent.decoded.set(key, Promise.resolve(c));
+  if (recent.list.some((r) => r.key === key)) return;
+  recent.list.unshift({ key, name: c.fileName.replace(/\.[^.]+$/, ""), fileName: c.fileName });
+  audioStore.put("recent:" + key, c.blob);
+  for (const old of recent.list.splice(RECENT_MAX)) { audioStore.del("recent:" + old.key); recent.decoded.delete(old.key); }
+  saveRecent();
+}
+function forgetRecent(key) {
+  recent.list = recent.list.filter((r) => r.key !== key);
+  recent.decoded.delete(key);
+  audioStore.del("recent:" + key);
+  saveRecent();
+}
+/** Places a listed sound at the frame on screen, in the highlighted group, at its own volume and pitch. */
+async function placeRecent(r) {
+  if (!state.file || !r) return;
+  const start = nowMs();
+  if (!recent.decoded.has(r.key)) {
+    recent.decoded.set(r.key, audioStore.get("recent:" + r.key).then((blob) => {
+      if (!blob) throw new Error("not stored");
+      return makeClip(blob, r.fileName);
+    }));
+  }
+  let src;
+  try { src = await recent.decoded.get(r.key); } catch (_) {
+    forgetRecent(r.key);
+    say(`“${escapeHtml(r.name)}” is no longer kept in this browser, so it was taken off the list. Add the file again.`, true);
+    return;
+  }
+  placeClip(cloneClip(src, { name: r.name, start_ms: start, group: groupForNew(r.name), muted: false, gain_db: 0, pitch_st: 0, trim_in_ms: 0, trim_out_ms: 0, fade_in_ms: 0, fade_out_ms: 0, notes: "" }));
+}
+function renderRecent() {
+  $("recent").hidden = !state.file;
+  if (!state.file) return;
+  const g = group(state.active), where = ownGroups ? " in a group of its own" : g ? ` in “${escapeHtml(g.name)}”` : "";
+  $("recentChips").innerHTML = recent.list.map((r, i) => `<span class="chip">
+      <button data-recent="${i}" title="Place “${escapeHtml(r.name)}” at this frame${where}${i < 9 ? ` (Shift+${i + 1})` : ""}">${i < 9 ? `<kbd>⇧${i + 1}</kbd>` : ""}${escapeHtml(r.name)}</button>
+      <button class="x" data-forget="${i}" title="Take off this list" aria-label="Take ${escapeHtml(r.name)} off the list">✕</button>
+    </span>`).join("") || `<span class="empty">Sound files you add show up here. Click one to place it again at the frame on screen.</span>`;
+}
+$("recentChips").addEventListener("click", (e) => {
+  const place = e.target.closest("[data-recent]"), forget = e.target.closest("[data-forget]");
+  if (place) { video.pause(); placeRecent(recent.list[Number(place.dataset.recent)]); }
+  else if (forget) forgetRecent(recent.list[Number(forget.dataset.forget)].key);
+});
+
+// ------------------------------------------------------------------ selecting several sounds
+// `state.selectedClip` is the sound last clicked (the one the lists and single-sound actions
+// use). `state.picked` holds the ids of a selection of several, made with Ctrl+click, a
+// Ctrl+drag box on the timeline or Ctrl+A; it only counts while it holds the last clicked
+// sound, so anything that selects one sound the old way simply ends the multiple selection.
+
+/** The selected sounds, in timeline order. */
+function selectedClips() {
+  const primary = state.selectedClip && clip(state.selectedClip);
+  if (!primary) return [];
+  if (!state.picked.has(primary.id)) return [primary];
+  return state.clips.filter((c) => state.picked.has(c.id)).sort((a, b) => a.start_ms - b.start_ms);
+}
+const isSelected = (c) => c.id === state.selectedClip || (state.picked.has(state.selectedClip) && state.picked.has(c.id));
+/** Selects exactly `list` (the last one becomes the sound last clicked). */
+function selectClips(list) {
+  state.picked = new Set(list.map((c) => c.id));
+  state.selectedClip = list.length ? list[list.length - 1].id : null;
+  if (list.length) state.selected = null;
+}
+/** Ctrl+click: adds the sound to the selection, or takes it out. */
+function toggleClip(c) {
+  const now = selectedClips();
+  selectClips(now.includes(c) ? now.filter((x) => x !== c) : [...now, c]);
+}
+
+// ------------------------------------------------------------------ copy and paste
+// Ctrl+C / Ctrl+X take the selected sounds (with their volume, pitch, group and notes);
+// Ctrl+V places copies at the frame on screen: the earliest there, the others at the same
+// distance from it as before. Inside a text field these keys do their usual job.
+
+let copiedClips = [];
+const editingText = () => {
+  const el = document.activeElement;
+  return !!el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|number|search|url|email|tel|password)$/.test(el.type)));
+};
+function takeSelectedClips(e) {
+  if (!state.file || editingText() || String(window.getSelection() || "")) return [];
+  const list = selectedClips();
+  if (!list.length) return [];
+  copiedClips = list.map((c) => cloneClip(c));
+  e.clipboardData.setData("text/plain", list.map((c) => c.name).join("\n"));
+  e.preventDefault();
+  return list;
+}
+const takenText = (list) => (list.length === 1 ? `“${escapeHtml(list[0].name)}”` : `${list.length} sounds`);
+const pasteHint = (list) => `Park on a frame and press Ctrl+V to place ${list.length === 1 ? "it" : "them"} there${list.length > 1 ? ", spaced as they were" : ""}.`;
+document.addEventListener("copy", (e) => {
+  const list = takeSelectedClips(e);
+  if (list.length) say(`Copied ${takenText(list)}. ${pasteHint(list)}`);
+});
+document.addEventListener("cut", (e) => {
+  const list = takeSelectedClips(e);
+  if (!list.length) return;
+  removeClips(list);
+  say(`Cut ${takenText(list)}. ${pasteHint(list)}`);
+});
+document.addEventListener("paste", (e) => {
+  if (!state.file || editingText()) return;
+  const files = e.clipboardData ? [...e.clipboardData.files] : [];
+  if (files.length) { e.preventDefault(); takeFiles(files); return; }   // sound files copied in Explorer
+  if (!copiedClips.length) return;
+  e.preventDefault();
+  video.pause();
+  const first = Math.min(...copiedClips.map((c) => frameOfMs(c.start_ms))), at = frameOfMs(nowMs());
+  const made = copiedClips.map((src) => cloneClip(src, {
+    start_ms: msOfFrame(Math.min(lastFrame(), at + frameOfMs(src.start_ms) - first)),
+    group: group(src.group) ? src.group : "",
+  }));
+  for (const c of made) { state.clips.push(c); audioStore.put(c.id, c.blob); }
+  selectClips(made);
+  changed();
+  if (made.length > 1) say(`Pasted ${made.length} sounds from ${fmt(msOfFrame(at))}.`);
+});
 
 // ------------------------------------------------------------------ cue file (for the phone)
 
@@ -577,8 +1019,9 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-function saveCues() {
-  download(new Blob([JSON.stringify(cueFile(), null, 2)], { type: "application/json" }), state.file.name.replace(/\.[^.]+$/, "") + ".foleycues.json");
+async function saveCues() {
+  const name = state.file.name.replace(/\.[^.]+$/, "") + ".foleycues.json";
+  if (!(await saveDialog("cues", name, async () => new Blob([JSON.stringify(cueFile(), null, 2)], { type: "application/json" })))) return;
   state.dirty = false;
 }
 
@@ -646,32 +1089,113 @@ async function readZip(file) {
   return entries;
 }
 
-/** The manifest and files of the export, in the format the phone writes (docs/FORMAT.md). */
-function buildProject() {
-  const used = new Set();
-  const takes = [], files = [];
-  for (const c of [...state.clips].sort((a, b) => a.start_ms - b.start_ms)) {
-    // File names must be unique in the zip and safe on any disk.
-    const ext = (c.fileName.match(/\.[A-Za-z0-9]+$/) || [".wav"])[0].toLowerCase();
-    const base = c.fileName.replace(/\.[^.]+$/, "").replace(/[^\w\-. ]+/g, "_").replace(/^[. ]+|[. ]+$/g, "") || "sound";
+/**
+ * PCM WAV of `buffer` from `fromS` for `lenS` seconds (in the buffer's own time), with linear
+ * fades of `fadeInS` / `fadeOutS` seconds (also the buffer's time) at its ends. `bits` is 16 or
+ * 24 (integer, clipped at full scale) or 32 (float, nothing clipped: for mixes).
+ */
+function wavOf(buffer, fromS, lenS, bits, fadeInS = 0, fadeOutS = 0, gain = 1) {
+  const rate = buffer.sampleRate, channels = buffer.numberOfChannels, bytes = bits / 8;
+  const first = Math.min(buffer.length - 1, Math.max(0, Math.round(fromS * rate)));
+  const count = Math.max(1, Math.min(buffer.length - first, Math.round(lenS * rate)));
+  const out = new DataView(new ArrayBuffer(44 + count * channels * bytes));
+  const text = (o, s) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
+  text(0, "RIFF"); out.setUint32(4, 36 + count * channels * bytes, true); text(8, "WAVE");
+  text(12, "fmt "); out.setUint32(16, 16, true); out.setUint16(20, bits === 32 ? 3 : 1, true); out.setUint16(22, channels, true);
+  out.setUint32(24, rate, true); out.setUint32(28, rate * channels * bytes, true); out.setUint16(32, channels * bytes, true); out.setUint16(34, bits, true);
+  text(36, "data"); out.setUint32(40, count * channels * bytes, true);
+  const data = [...Array(channels)].map((_, ch) => buffer.getChannelData(ch));
+  const full = 2 ** (bits - 1) - 1, fadeIn = fadeInS * rate, fadeOut = fadeOutS * rate;
+  let o = 44;
+  for (let i = first; i < first + count; i++) {
+    const k = i - first;
+    const env = gain * Math.min(1, fadeIn ? (k + 0.5) / fadeIn : 1, fadeOut ? (count - k - 0.5) / fadeOut : 1);
+    for (let ch = 0; ch < channels; ch++) {
+      if (bits === 32) { out.setFloat32(o, data[ch][i] * env, true); o += 4; continue; }
+      const v = Math.round(Math.max(-1, Math.min(1, data[ch][i] * env)) * full);
+      if (bits === 16) out.setInt16(o, v, true);
+      else { out.setUint8(o, v & 0xFF); out.setUint8(o + 1, (v >> 8) & 0xFF); out.setUint8(o + 2, (v >> 16) & 0xFF); }
+      o += bytes;
+    }
+  }
+  return { blob: new Blob([out.buffer], { type: "audio/wav" }), info: { channels, sample_rate: rate, bit_depth: bits } };
+}
+
+/**
+ * The manifest and files of the export, in the format the phone writes (docs/FORMAT.md).
+ * A trimmed sound goes out as a WAV of just its kept part, so every reader gets it right
+ * without knowing about trims; `originals` lists those sounds' untrimmed files (for sessions).
+ */
+function buildProject(mixes = []) {
+  const used = new Set(), mixed = new Set(mixes.flatMap((m) => m.ids));
+  const takes = [], files = [], originals = [];
+  const unique = (base, ext) => {
     let name = base + ext;
     for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}_${n}${ext}`;
     used.add(name.toLowerCase());
-    files.push({ path: "takes/" + name, blob: c.blob });
+    return name;
+  };
+  for (const c of [...state.clips].sort((a, b) => a.start_ms - b.start_ms)) {
+    if (mixed.has(c.id)) continue;   // in its group's mix instead
+    // File names must be unique in the zip and safe on any disk.
+    const ext = (c.fileName.match(/\.[A-Za-z0-9]+$/) || [".wav"])[0].toLowerCase();
+    const base = c.fileName.replace(/\.[^.]+$/, "").replace(/[^\w\-. ]+/g, "_").replace(/^[. ]+|[. ]+$/g, "") || "sound";
+    let blob = c.blob, info = c.info, name;
+    if (isTrimmed(c) || hasFades(c)) {
+      // Written as a WAV of the part that plays, with its fades. Named after the trim and fades,
+      // so a change is a new file and Blender loads it afresh.
+      const cut = isTrimmed(c) ? `_trim${Math.round(c.trim_in_ms)}-${Math.round(c.trim_out_ms)}` : "";
+      const fades = hasFades(c) ? `_fade${c.fade_in_ms || 0}-${c.fade_out_ms || 0}` : "";
+      name = unique(`${base}${cut}${fades}`, ".wav");
+      // Fades are in played time; the file's own time runs `pitch` times faster.
+      const { fadeIn, fadeOut } = fadesOf(c), pitch = rateOf(c);
+      ({ blob, info } = wavOf(c.buffer, c.trim_in_ms / 1000, keptMs(c) / 1000, c.info && c.info.bit_depth > 16 ? 24 : 16,
+        fadeIn * pitch / 1000, fadeOut * pitch / 1000));
+      originals.push({ id: c.id, path: "originals/" + unique(base, ext), blob: c.blob });
+    } else {
+      name = unique(base, ext);
+    }
+    files.push({ path: "takes/" + name, blob });
     takes.push(Object.assign({
       id: c.id,
       name: c.name.trim() || base,
       file: "takes/" + name,
       start_ms: c.start_ms,
       start_frame: frameOfMs(c.start_ms),
-      duration_ms: c.duration_ms,
+      duration_ms: Math.round(keptMs(c)),
       offset_ms: 0,
       created_at: c.created_at || new Date().toISOString().replace(/\.\d+Z$/, "Z"),
       notes: c.notes || "",
-      muted: !!c.muted,
+      muted: isMuted(c),
+      volume: Math.round(gainOf(c) * 1e6) / 1e6,
+      pitch: Math.round(rateOf(c) * 1e6) / 1e6,
       group: group(c.group) ? c.group : "",
-    }, c.info || {}));
+    }, info || {}));
   }
+  for (const m of mixes) {
+    const base = m.group.name.replace(/[^\w\-. ]+/g, "_").replace(/^[. ]+|[. ]+$/g, "") || "group";
+    // Named after its content, so a changed mix is a new file and Blender loads it afresh.
+    const name = unique(`${base}_mix_${m.crc.toString(16).padStart(8, "0")}`, ".wav");
+    files.push({ path: "takes/" + name, blob: m.blob });
+    takes.push(Object.assign({
+      id: "mix-" + m.group.id,
+      // Not just the group's name: in Blender that names the group's own object.
+      name: `${m.group.name.trim() || "Group"} mix`,
+      file: "takes/" + name,
+      start_ms: m.start_ms,
+      start_frame: frameOfMs(m.start_ms),
+      duration_ms: m.duration_ms,
+      offset_ms: 0,
+      created_at: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+      notes: m.notes,
+      muted: m.muted,
+      volume: 1,
+      pitch: 1,
+      group: m.group.id,
+      mixed: m.ids,
+    }, m.info));
+  }
+  takes.sort((a, b) => a.start_ms - b.start_ms);
   const manifest = {
     format: "foleyrec",
     version: 1,
@@ -686,40 +1210,166 @@ function buildProject() {
     cue_groups: cueFile().groups,
     cue_view: "*",
   };
-  return { manifest, files };
+  return { manifest, files, originals };
 }
 
-async function buildProjectZip() {
-  const { manifest, files } = buildProject();
-  const entries = [{ path: "foleyrec.json", bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) }];
+/**
+ * Makes sure every sound's audio can be read before saving. A sound still pointing at a file
+ * on disk that has since changed or gone (placed before sounds were kept in memory, see
+ * makeClip) gets its audio back from this browser's own copy, or failing that is written out
+ * as a WAV of the audio already decoded here. Tells which sounds were rescued.
+ */
+async function ensureReadableAudio() {
+  const done = new Map();   // old blob -> readable copy (copies of a sound share their audio)
+  const fromStore = [], rebuilt = [];
+  for (const c of state.clips) {
+    if (done.has(c.blob)) { c.blob = done.get(c.blob); continue; }
+    const old = c.blob;
+    try {
+      c.blob = new Blob([await old.arrayBuffer()], { type: old.type });
+    } catch (_) {
+      let stored = null;
+      try { stored = await audioStore.get(c.id); if (stored) stored = new Blob([await stored.arrayBuffer()], { type: stored.type }); } catch (_) { stored = null; }
+      if (stored) { c.blob = stored; fromStore.push(c.name); }
+      else {
+        // The decoded audio is still here: saved as a WAV (trims are in ms, so they still fit).
+        const made = wavOf(c.buffer, 0, c.buffer.duration, c.info && c.info.bit_depth <= 16 ? 16 : 24);
+        c.blob = made.blob; c.info = made.info;
+        c.fileName = c.fileName.replace(/\.[^.]+$/, "") + ".wav";
+        rebuilt.push(c.name);
+      }
+      audioStore.put(c.id, c.blob);
+    }
+    done.set(old, c.blob);
+  }
+  if (!fromStore.length && !rebuilt.length) return "";
+  const list = (names) => names.map((n) => `“${escapeHtml(n)}”`).join(", ");
+  console.warn("FoleyRec: sound files no longer readable on disk", { fromStore, rebuilt });
+  return "Some sound files changed or went missing on disk after they were added, so their audio came from this page instead: " +
+    [fromStore.length ? `${list(fromStore)} from the copy kept in this browser` : "", rebuilt.length ? `${list(rebuilt)} saved as WAV from the decoded audio` : ""].filter(Boolean).join("; ") + ".";
+}
+let rescueNote = "";   // what ensureReadableAudio() had to do for the last save, shown with its message
+/** The message after saving, with the rescue note (as a warning) if sounds had to be rescued. */
+function saidSaved(text) {
+  if (rescueNote) say(`${text}<br>${rescueNote}`, true); else say(text);
+}
+
+// ------------------------------------------------------------------ group mixdown
+// A group marked "mix" goes to Blender as one WAV on one speaker: its sounds rendered together
+// exactly as heard here (timing, trims, fades, volume, pitch). Sessions keep every sound
+// separately, so the mix can always be changed and saved again.
+
+const MIX_RATE = 48000;
+
+/** Renders the group's sounds into one buffer. Muted sounds are left out (unless all are muted). */
+async function renderMix(g) {
+  const all = state.clips.filter((c) => c.group === g.id && keptMs(c) > 0);
+  if (!all.length) return null;
+  const playing = all.filter((c) => !c.muted), use = playing.length ? playing : all;
+  const start = Math.min(...use.map((c) => c.start_ms)), end = Math.max(...use.map((c) => c.start_ms + playedMs(c)));
+  const channels = Math.min(2, Math.max(...use.map((c) => c.buffer.numberOfChannels)));
+  const length = Math.max(1, Math.ceil((end - start) / 1000 * MIX_RATE));
+  const ac = new OfflineAudioContext(channels, length, MIX_RATE);
+  for (const c of use) {
+    // The same graph as playback here (scheduleClips), with the render starting at the mix's start.
+    const node = ac.createBufferSource(), gain = ac.createGain();
+    node.buffer = c.buffer;
+    node.playbackRate.value = rateOf(c);
+    fadeEnvelope(gain.gain, c, start / 1000, 0, 1);
+    node.connect(gain).connect(ac.destination);
+    node.start((c.start_ms - start) / 1000, c.trim_in_ms / 1000, keptMs(c) / 1000);
+  }
+  const rendered = await ac.startRendering();
+  const { blob, info } = wavOf(rendered, 0, rendered.duration, 32);
+  const left = all.length - use.length;
+  return {
+    group: g, blob, info, crc: crc32(new Uint8Array(await blob.arrayBuffer())),
+    start_ms: start, duration_ms: Math.round(rendered.duration * 1000),
+    ids: all.map((c) => c.id), muted: !playing.length || !!g.muted,
+    notes: `Mix of ${use.length} sound${use.length === 1 ? "" : "s"}: ${use.map((c) => c.name).join(", ")}` +
+      (left ? ` (${left} muted left out)` : ""),
+  };
+}
+/** Marks the groups listed (by id, from a draft or session) as mixed down. */
+function applyMixdown(ids) {
+  const set = new Set(Array.isArray(ids) ? ids.map(String) : []);
+  for (const g of state.groups) g.mixdown = set.has(g.id);
+}
+/** Mutes the groups listed (by id, from a draft or session), unmutes the rest. */
+function applyMutedGroups(ids) {
+  const set = new Set(Array.isArray(ids) ? ids.map(String) : []);
+  for (const g of state.groups) g.muted = set.has(g.id);
+}
+let lastMixes = [];   // the mixes in the last export, for its message
+async function renderMixes() {
+  const mixes = [];
+  for (const g of state.groups) if (g.mixdown) { const m = await renderMix(g); if (m) mixes.push(m); }
+  return mixes;
+}
+
+/** The export zip; with `asSession`, also session.json and the untrimmed files of trimmed sounds. */
+async function buildProjectZip(asSession) {
+  rescueNote = await ensureReadableAudio();
+  // A session keeps every sound as it is; only the export for Blender gets the mixes.
+  lastMixes = asSession ? [] : await renderMixes();
+  const { manifest, files, originals } = buildProject(lastMixes);
+  const enc = new TextEncoder();
+  const entries = [{ path: "foleyrec.json", bytes: enc.encode(JSON.stringify(manifest, null, 2)) }];
+  if (asSession) {
+    entries.push({ path: "session.json", bytes: enc.encode(JSON.stringify(sessionInfo(originals), null, 2)) });
+    files.push(...originals);
+  }
   for (const f of files) entries.push({ path: f.path, bytes: new Uint8Array(await f.blob.arrayBuffer()) });
   return zipStore(entries);
 }
 
 async function saveProject() {
   if (!state.clips.length) { say("Place at least one sound first. (Cues on their own are saved with “Save cues”.)", true); return; }
-  download(await buildProjectZip(), state.file.name.replace(/\.[^.]+$/, "") + ".foleyrec.zip");
+  if (!(await saveDialog("blender", state.file.name.replace(/\.[^.]+$/, "") + ".foleyrec.zip", () => buildProjectZip()))) return;
   state.dirty = false;
   // Only name a number if the user told us the render's numbering; otherwise Blender's default is right.
   const startFrame = state.frameBase ? ` Set “Video Starts at Frame” to ${state.frameBase}.` : "";
-  say(`Saved ${state.clips.length} sound${state.clips.length === 1 ? "" : "s"}. In Blender: File > Import > FoleyRec.${startFrame}`);
+  const mixedCount = lastMixes.reduce((n, m) => n + m.ids.length, 0), speakers = state.clips.length - mixedCount + lastMixes.length;
+  const mixText = lastMixes.length ? ` (${lastMixes.map((m) => `“${escapeHtml(m.group.name)}”`).join(", ")} mixed down: ${speakers} speaker${speakers === 1 ? "" : "s"} in all)` : "";
+  saidSaved(`Saved ${state.clips.length} sound${state.clips.length === 1 ? "" : "s"}${mixText}. In Blender: File > Import > FoleyRec.${startFrame}`);
 }
 
 /**
  * Brings in a FoleyRec export (from the phone, or saved here before): its sounds are added to
  * what is here (a sound already here is replaced by its newer version), its groups are added.
  */
-async function loadProjectZip(file) {
+/** Opens a FoleyRec zip: {zip, manifest, session}. `session` is null for a plain export. */
+async function readFoleyZip(file) {
   const zip = await readZip(file);
   if (!zip.has("foleyrec.json")) throw new Error("That zip has no foleyrec.json - is it a FoleyRec export?");
   const manifest = JSON.parse(await (await zip.get("foleyrec.json")()).text());
   if (!manifest || manifest.format !== "foleyrec" || !Array.isArray(manifest.takes)) throw new Error("That is not a FoleyRec export.");
+  let session = null;
+  if (zip.has("session.json")) {
+    try { session = JSON.parse(await (await zip.get("session.json")()).text()); } catch (_) { /* treat it as an export */ }
+    if (!session || session.format !== "foleyrec-session") session = null;
+  }
+  return { zip, manifest, session };
+}
+
+async function loadProjectZip(file) {
+  const opened = await readFoleyZip(file);
+  if (opened.session) { await openSession(opened); return; }
+  const { zip, manifest } = opened;
 
   for (const g of readGroups(manifest.cue_groups || [])) if (!group(g.id)) state.groups.push(g);
   if (!state.active && state.groups.length) state.active = state.groups[0].id;
   // Keep the export's identity when starting from it, so Blender updates the same speakers.
   if (!state.clips.length && manifest.id) { state.projectId = String(manifest.id); state.projectName = String(manifest.name || state.projectName); }
 
+  const { added, missing } = await addTakes(zip, manifest);
+  changed();
+  const note = Math.abs((manifest.video && manifest.video.duration_ms || 0) - duration() * 1000) > 500 ? " It was made for a video of a different length." : "";
+  say(`Loaded ${added} sound${added === 1 ? "" : "s"}.` + (missing.length ? ` Could not read: ${missing.map(escapeHtml).join(", ")}.` : "") + note, missing.length > 0);
+}
+
+/** Adds an export's takes to the timeline (a sound already here is replaced by the export's). */
+async function addTakes(zip, manifest) {
   let added = 0;
   const missing = [];
   for (const take of manifest.takes) {
@@ -734,18 +1384,117 @@ async function loadProjectZip(file) {
         start_ms: Math.max(0, Math.round((take.start_ms || 0) + (take.offset_ms || 0))),
         group: group(take.group) ? take.group : "",
         muted: !!take.muted,
+        gain_db: Number.isFinite(take.volume) ? dbOf(take.volume) : 0,
+        pitch_st: Number.isFinite(take.pitch) ? stOf(take.pitch) : 0,
         notes: String(take.notes || ""),
         created_at: take.created_at,
       });
       state.clips = state.clips.filter((c) => c.id !== made.id);
       state.clips.push(made);
-      audioStore.put(made.id, blob);
+      audioStore.put(made.id, made.blob);
       added++;
     } catch (_) { missing.push(take.name || path); }
   }
+  return { added, missing };
+}
+
+// ------------------------------------------------------------------ sessions
+// A session file (<video>.foleysession.zip) is a complete FoleyRec export - Blender and the
+// phone read it like any other - plus session.json with what only this editor uses. Opening
+// one replaces everything here with exactly what was saved.
+
+function sessionInfo(originals) {
+  const original = new Map((originals || []).map((o) => [o.id, o.path]));
+  return {
+    format: "foleyrec-session",
+    version: 1,
+    video: { file_name: state.file.name, size: state.file.size, duration_ms: Math.round(duration() * 1000) },
+    frame_base: state.frameBase,
+    active_group: state.active,
+    view: state.view,
+    mixdown: state.groups.filter((g) => g.mixdown).map((g) => g.id),   // groups exported as one mix
+    muted_groups: state.groups.filter((g) => g.muted).map((g) => g.id),
+    // Kept exactly as set; the manifest only has the rounded factors Blender uses, and the
+    // trimmed files. A trimmed sound's whole file is in the zip at `original`. `muted` is the
+    // sound's own mute (the manifest's also counts its group's).
+    sounds: Object.fromEntries(state.clips.map((c) => [c.id, Object.assign({ gain_db: c.gain_db, pitch_st: c.pitch_st, muted: !!c.muted },
+      original.has(c.id) ? { trim_in_ms: c.trim_in_ms, trim_out_ms: c.trim_out_ms, fade_in_ms: c.fade_in_ms, fade_out_ms: c.fade_out_ms,
+        original: original.get(c.id) } : {})])),
+  };
+}
+
+async function saveSession() {
+  if (!state.file) return;
+  if (!(await saveDialog("session", state.file.name.replace(/\.[^.]+$/, "") + ".foleysession.zip", () => buildProjectZip(true)))) return;
+  state.dirty = false;
+  const cues = state.groups.reduce((n, g) => n + g.cues.length, 0);
+  saidSaved(`Session saved: ${cues} cue${cues === 1 ? "" : "s"} and ${state.clips.length} sound${state.clips.length === 1 ? "" : "s"}. ` +
+    `Load it here later with “Load…” (Blender can import it too). The video itself is not in it.`);
+}
+
+let pendingSession = null;   // a session opened before its video: {opened, name}
+
+/** Opens a session; with no video open yet, keeps it until one is opened. */
+async function openSession(opened) {
+  const wanted = opened.session.video || {};
+  if (!state.file) {
+    pendingSession = opened;
+    $("drop").querySelector("strong").textContent = `Now open ${wanted.file_name || "the video"}`;
+    say(`Session loaded. Open its video${wanted.file_name ? ` (<b>${escapeHtml(wanted.file_name)}</b>)` : ""} to continue.`);
+    return;
+  }
+  const sameVideo = wanted.file_name === state.file.name && (!wanted.size || wanted.size === state.file.size);
+  if (!sameVideo && !confirm(`This session was saved for “${wanted.file_name || "another video"}”. Open it on “${state.file.name}” anyway?`)) return;
+  const hasWork = state.clips.length || state.groups.some((g) => g.cues.length);
+  if (sameVideo && hasWork && state.dirty && !confirm("Replace what is here with the saved session?")) return;
+  await applySession(opened);
+}
+
+async function applySession({ zip, manifest, session }) {
+  stopClips();
+  for (const c of state.clips) audioStore.del(c.id);
+  Object.assign(state, { clips: [], selected: null, selectedClip: null, picked: new Set() });
+  state.groups = readGroups(manifest.cue_groups || []);
+  if (manifest.video && manifest.video.fps > 0) setFps(manifest.video.fps);
+  state.projectId = manifest.id ? String(manifest.id) : newId(12);
+  state.projectName = String(manifest.name || state.projectName);
+  state.frameBase = Number.isInteger(session.frame_base) ? session.frame_base : 0;
+  applyMixdown(session.mixdown);
+  applyMutedGroups(session.muted_groups);
+  $("frameBase").value = state.frameBase;
+  state.active = group(session.active_group) ? session.active_group : (state.groups.length ? state.groups[0].id : null);
+  const v = session.view;
+  if (Array.isArray(v) && v.length === 2 && v[0] >= 0 && v[1] <= 1 && v[1] > v[0]) state.view = [v[0], v[1]];
+
+  const { added, missing } = await addTakes(zip, manifest);
+  const exact = session.sounds || {};
+  for (let i = 0; i < state.clips.length; i++) {
+    let c = state.clips[i];
+    const s = exact[c.id];
+    if (!s) continue;
+    if (s.original && zip.has(s.original)) {
+      // Swap the trimmed file for the whole one, so the trim can still be undone or widened.
+      try {
+        const blob = await zip.get(s.original)();
+        const whole = await makeClip(blob, s.original.split("/").pop(), {
+          id: c.id, name: c.name, start_ms: c.start_ms, group: c.group, muted: c.muted, notes: c.notes, created_at: c.created_at,
+        });
+        setTrim(whole, s.trim_in_ms, s.trim_out_ms);
+        whole.fade_in_ms = cleanFade(s.fade_in_ms); whole.fade_out_ms = cleanFade(s.fade_out_ms);
+        state.clips[i] = c = whole;
+        audioStore.put(c.id, c.blob);
+      } catch (_) { /* keep the trimmed file as it is */ }
+    }
+    c.gain_db = clampTo(GAIN_DB, Number(s.gain_db) || 0);
+    c.pitch_st = clampTo(PITCH_ST, Number(s.pitch_st) || 0);
+    if (typeof s.muted === "boolean") c.muted = s.muted;
+  }
   changed();
-  const note = Math.abs((manifest.video && manifest.video.duration_ms || 0) - duration() * 1000) > 500 ? " It was made for a video of a different length." : "";
-  say(`Loaded ${added} sound${added === 1 ? "" : "s"}.` + (missing.length ? ` Could not read: ${missing.map(escapeHtml).join(", ")}.` : "") + note, missing.length > 0);
+  state.dirty = false;   // exactly what is in the file
+  tick();
+  const cues = state.groups.reduce((n, g) => n + g.cues.length, 0);
+  say(`Session opened: ${cues} cue${cues === 1 ? "" : "s"} and ${added} sound${added === 1 ? "" : "s"}.` +
+    (missing.length ? ` Could not read: ${missing.map(escapeHtml).join(", ")}.` : ""), missing.length > 0);
 }
 
 // ------------------------------------------------------------------ drafts
@@ -756,7 +1505,10 @@ function storeDraft() {
   const draft = Object.assign(cueFile(), {
     editor: {
       project_id: state.projectId, project_name: state.projectName, frame_base: state.frameBase,
-      clips: state.clips.map((c) => ({ id: c.id, name: c.name, file_name: c.fileName, start_ms: c.start_ms, group: c.group, muted: c.muted, notes: c.notes, created_at: c.created_at })),
+      mixdown: state.groups.filter((g) => g.mixdown).map((g) => g.id),
+      muted_groups: state.groups.filter((g) => g.muted).map((g) => g.id),
+      clips: state.clips.map((c) => ({ id: c.id, name: c.name, file_name: c.fileName, start_ms: c.start_ms, group: c.group, muted: c.muted,
+        gain_db: c.gain_db, pitch_st: c.pitch_st, trim_in_ms: c.trim_in_ms, trim_out_ms: c.trim_out_ms, fade_in_ms: c.fade_in_ms, fade_out_ms: c.fade_out_ms, notes: c.notes, created_at: c.created_at })),
     },
   });
   try { localStorage.setItem(draftKey(), JSON.stringify(draft)); } catch (_) { /* private window: no drafts */ }
@@ -777,15 +1529,21 @@ async function restoreDraft() {
   state.projectId = editor.project_id || null;
   state.projectName = editor.project_name || state.projectName;
   state.frameBase = Number.isInteger(editor.frame_base) ? editor.frame_base : 0;
+  applyMixdown(editor.mixdown);
+  applyMutedGroups(editor.muted_groups);
   let lost = 0;
   for (const meta of editor.clips || []) {
     const blob = await audioStore.get(meta.id);
     if (!blob) { lost++; continue; }
     try {
-      state.clips.push(await makeClip(blob, meta.file_name || "sound.wav", {
+      const c = await makeClip(blob, meta.file_name || "sound.wav", {
         id: meta.id, name: meta.name || "", start_ms: meta.start_ms || 0, group: group(meta.group) ? meta.group : "",
         muted: !!meta.muted, notes: meta.notes || "", created_at: meta.created_at,
-      }));
+        gain_db: clampTo(GAIN_DB, Number(meta.gain_db) || 0), pitch_st: clampTo(PITCH_ST, Number(meta.pitch_st) || 0),
+      });
+      setTrim(c, meta.trim_in_ms, meta.trim_out_ms);
+      c.fade_in_ms = cleanFade(meta.fade_in_ms); c.fade_out_ms = cleanFade(meta.fade_out_ms);
+      state.clips.push(c);
     } catch (_) { lost++; }
   }
   if (lost) say(`${lost} sound${lost === 1 ? "" : "s"} from last time could not be restored (the browser no longer has the audio). Add ${lost === 1 ? "it" : "them"} again.`, true);
@@ -794,6 +1552,13 @@ async function restoreDraft() {
 
 // ------------------------------------------------------------------ drawing
 
+/** Says so when the fades are longer than the sound allows (each gets at most half of it). */
+function fadeNote(c) {
+  const { fadeIn, fadeOut } = fadesOf(c);
+  return fadeIn < (c.fade_in_ms || 0) || fadeOut < (c.fade_out_ms || 0)
+    ? ` <span title="Each fade is at most half the sound, so only ${Math.round(fadeIn)} / ${Math.round(fadeOut)} ms are used">(capped)</span>` : "";
+}
+const NEW_GROUP = "+new";   // the Sounds list's group choice that makes a new group for the sound
 const CUE_ZONE = 82, LANE = 26, TICKS = 14, MAX_LANES = 4;
 let clipBoxes = [];   // where each sound was drawn, for clicking and dragging
 
@@ -803,7 +1568,7 @@ function clipLanes() {
   for (const c of [...state.clips].sort((a, b) => a.start_ms - b.start_ms)) {
     let lane = ends.findIndex((end) => end <= c.start_ms);
     if (lane < 0) lane = ends.length < MAX_LANES ? ends.length : MAX_LANES - 1;
-    ends[lane] = c.start_ms + c.duration_ms;
+    ends[lane] = c.start_ms + playedMs(c);
     lanes.set(c.id, lane);
   }
   return { lanes, count: ends.length };
@@ -831,23 +1596,28 @@ function render() {
       }).join("") : `<p class="empty">No cues yet. Park the video on the moment and press <kbd>M</kbd>.</p>`
     }<button class="add" data-act="add">+ Cue at ${fmt(nowMs())}</button></div>`;
     const sounds = state.clips.filter((c) => c.group === g.id).length;
-    return `<div class="group${active ? " active" : ""}" data-group="${g.id}">
+    return `<div class="group${active ? " active" : ""}${g.muted ? " gmuted" : ""}" data-group="${g.id}">
       <div class="gh" data-act="pick">
         <input type="color" data-act="color" value="${g.color}" title="Group colour" aria-label="Group colour">
         <input type="text" data-act="name" value="${escapeHtml(g.name)}" aria-label="Group name">
         <span class="count">${gi < 9 ? `<kbd>${gi + 1}</kbd> ` : ""}${g.cues.length} cue${g.cues.length === 1 ? "" : "s"}${sounds ? ` · ${sounds} ♪` : ""}</span>
+        <button class="ghost mix${g.mixdown ? " on" : ""}" data-act="mix" aria-pressed="${!!g.mixdown}"
+          title="${g.mixdown ? "Mixed down: Save for Blender writes this group's sounds as one WAV on one speaker. Click to export them separately again." : "Mix down: Save for Blender writes this group's sounds as one WAV on one speaker (sessions keep them separate)"}">mix</button>
+        <button class="ghost${g.muted ? " on" : ""}" data-act="gmute" aria-pressed="${!!g.muted}"
+          title="${g.muted ? "Muted: none of this group's sounds are heard here, and they are muted in Blender. Click to hear them again." : "Mute the whole group: its sounds are not heard here, and are muted in Blender"}">M</button>
         <button class="ghost" data-act="delgroup" title="Delete this group" aria-label="Delete group">✕</button>
       </div>${cues}</div>`;
   }).join("") || `<p class="empty">No groups. Add one to start marking.</p>`;
 
   const options = (current) => `<option value="">No group</option>` +
-    state.groups.map((g) => `<option value="${g.id}"${g.id === current ? " selected" : ""}>${escapeHtml(g.name)}</option>`).join("");
+    state.groups.map((g) => `<option value="${g.id}"${g.id === current ? " selected" : ""}>${escapeHtml(g.name)}</option>`).join("") +
+    `<option value="${NEW_GROUP}">New group of its own…</option>`;
   $("clips").innerHTML = [...state.clips].sort((a, b) => a.start_ms - b.start_ms).map((c) => `
-    <div class="clip${c.id === state.selectedClip ? " selected" : ""}${c.muted ? " muted" : ""}" data-clip="${c.id}">
+    <div class="clip${isSelected(c) ? " selected" : ""}${isMuted(c) ? " muted" : ""}" data-clip="${c.id}">
       <div class="row">
         <button class="when mono" data-act="go" title="Go to where this sound starts">${fmt(c.start_ms)}</button>
         <input type="text" data-act="name" value="${escapeHtml(c.name)}" aria-label="Sound name">
-        <span class="len mono">${(c.duration_ms / 1000).toFixed(1)} s</span>
+        <span class="len mono" data-role="len">${(playedMs(c) / 1000).toFixed(1)} s</span>
         <button class="ghost" data-act="remove" title="Remove this sound" aria-label="Remove sound">✕</button>
       </div>
       <div class="row">
@@ -857,13 +1627,37 @@ function render() {
           <button class="ghost" data-act="earlier" title="One frame earlier">−1f</button>
           <button class="ghost" data-act="later" title="One frame later">+1f</button>
           <button class="ghost" data-act="here" title="Start this sound on the frame showing now">here</button>
-          <button class="ghost${c.muted ? " on" : ""}" data-act="mute" title="Mute: not heard here, and muted in Blender" aria-pressed="${c.muted}">M</button>
+          ${isTrimmed(c) ? `<button class="ghost" data-act="untrim" title="Undo the trim: play the whole file again (drag a block's edge on the timeline to trim). Fades set by hand stay.">untrim</button>` : ""}
+          ${hasFades(c) ? `<button class="ghost" data-act="nofade" title="Remove the fades (${[c.fade_in_ms ? `in ${c.fade_in_ms} ms` : "", c.fade_out_ms ? `out ${c.fade_out_ms} ms` : ""].filter(Boolean).join(", ")})">no fade</button>` : ""}
+          <button class="ghost${c.muted ? " on" : ""}" data-act="mute" title="Mute: not heard here, and muted in Blender${!c.muted && isMuted(c) ? " (its group is muted now)" : ""}" aria-pressed="${c.muted}">M</button>
         </span>
+      </div>
+      <div class="row adj">
+        <label class="len" title="Volume of this sound, in dB. Heard here and set on the speaker or strip in Blender.">
+          <span>vol</span><input type="range" data-act="gain" min="${GAIN_DB[0]}" max="${GAIN_DB[1]}" step="0.5" value="${c.gain_db}" aria-label="Volume (dB)"></label>
+        <button class="ghost mono${c.gain_db ? " changed" : ""}" data-act="resetgain" title="Back to the volume it was recorded at">${gainText(c)}</button>
+      </div>
+      <div class="row adj">
+        <label class="len" title="Pitch of this sound, in semitones. Like changing tape speed: higher is also shorter.">
+          <span>pitch</span><input type="range" data-act="pitch" min="${PITCH_ST[0]}" max="${PITCH_ST[1]}" step="0.1" value="${c.pitch_st}" aria-label="Pitch (semitones)"></label>
+        <button class="ghost mono${c.pitch_st ? " changed" : ""}" data-act="resetpitch" title="Back to the pitch it was recorded at">${pitchText(c)}</button>
+      </div>
+      <div class="row fades">
+        <label class="len" title="Fade in: the sound rises from silence over this many milliseconds at its start. Heard here, and written into the file for Blender.">
+          fade in <input type="number" class="mono" data-act="fadein" min="0" max="${FADE_MAX_MS}" step="10" value="${c.fade_in_ms || 0}" aria-label="Fade in (ms)"></label>
+        <label class="len" title="Fade out: the sound falls to silence over this many milliseconds at its end. Heard here, and written into the file for Blender.">
+          out <input type="number" class="mono" data-act="fadeout" min="0" max="${FADE_MAX_MS}" step="10" value="${c.fade_out_ms || 0}" aria-label="Fade out (ms)"></label>
+        <span class="len">ms${fadeNote(c)}</span>
       </div>
       <div class="row">
         <select data-act="group" aria-label="Event group of this sound">${options(c.group)}</select>
       </div>
     </div>`).join("") || `<p class="empty">No sounds placed. Park the video on a frame and press <kbd>A</kbd>, or drop sound files on this page.</p>`;
+  const many = selectedClips().length;
+  $("soundsHead").textContent = many > 1 ? `Sounds · ${many} selected` : "Sounds";
+  renderRecent();
+  renderPaletteBar();
+  drawSpectro();   // the used-parts strip shows what is on the timeline
   draw();
 }
 
@@ -895,6 +1689,11 @@ function draw() {
     }
   }
 
+  // In / Out: the range shaded here, its brackets drawn over the sounds further down.
+  const m = state.mark;
+  const markA = m && m.in_ms != null ? x(m.in_ms / 1000) : null, markB = m && m.out_ms != null ? x(m.out_ms / 1000) : null;
+  if (markA != null && markB != null) { ctx.fillStyle = "rgba(61,214,195,.16)"; ctx.fillRect(markA, 0, markB - markA, h - TICKS); }
+
   // Second ticks, thinned out so labels never collide.
   const visible = (v1 - v0) * dur, step = [0.1, 0.5, 1, 2, 5, 10, 30, 60, 300].find((s) => visible / s <= 12) || 600;
   ctx.fillStyle = "#6b7280"; ctx.font = "11px ui-monospace, Consolas, monospace";
@@ -906,18 +1705,35 @@ function draw() {
   // Sounds: a block per file on the rows under the cue zone, in its group's colour.
   ctx.font = "11px system-ui, sans-serif";
   for (const c of state.clips) {
-    const x0 = x(c.start_ms / 1000), x1 = x((c.start_ms + c.duration_ms) / 1000);
+    const x0 = x(c.start_ms / 1000), x1 = x((c.start_ms + playedMs(c)) / 1000);
     if (x1 < 0 || x0 > w) continue;
     const y = CUE_ZONE + lanes.get(c.id) * LANE + 2, bh = LANE - 4, bw = Math.max(4, x1 - x0);
-    const g = group(c.group), selected = c.id === state.selectedClip;
+    const g = group(c.group), selected = isSelected(c);
     clipBoxes.push({ c, x0, x1: x0 + bw, y0: y, y1: y + bh });
-    ctx.globalAlpha = c.muted ? 0.35 : 1;
+    ctx.globalAlpha = isMuted(c) ? 0.35 : 1;
     ctx.fillStyle = g ? g.color : "#7b8494";
     ctx.beginPath(); ctx.roundRect(x0, y, bw, bh, 4); ctx.fill();
     ctx.fillStyle = "rgba(0,0,0,.45)";
+    const scale = Math.min(1, gainOf(c)) * (bh / 2 - 2);   // turned down: the waveform shrinks with it
+    // Only the kept part of the file's waveform, stretched over the block.
+    const from = c.duration_ms ? c.trim_in_ms / c.duration_ms : 0, span = c.duration_ms ? keptMs(c) / c.duration_ms : 1;
     for (let px = 0; px < bw; px += 2) {
-      const a = c.peaks[Math.min(c.peaks.length - 1, Math.floor((px / bw) * c.peaks.length))] * (bh / 2 - 2);
+      const a = c.peaks[Math.min(c.peaks.length - 1, Math.floor((from + (px / bw) * span) * c.peaks.length))] * scale;
       ctx.fillRect(x0 + px, y + bh / 2 - a, 1, Math.max(1, a * 2));
+    }
+    // A trimmed edge gets a bright bar, like a cut.
+    ctx.fillStyle = "rgba(255,255,255,.75)";
+    if (c.trim_in_ms > 0.01) ctx.fillRect(x0, y, 2, bh);
+    if (c.trim_out_ms > 0.01) ctx.fillRect(x0 + bw - 2, y, 2, bh);
+    // Fades: the corner above the ramp is shaded, with the ramp drawn as a line.
+    const { fadeIn, fadeOut } = fadesOf(c), pxPerMs = bw / Math.max(1, playedMs(c));
+    for (const [edge, len] of [[x0, fadeIn * pxPerMs], [x0 + bw, -fadeOut * pxPerMs]]) {
+      if (Math.abs(len) < 0.5) continue;
+      const tip = edge + Math.sign(len) * Math.max(3, Math.abs(len));   // always visible, even zoomed out
+      ctx.fillStyle = "rgba(0,0,0,.4)";
+      ctx.beginPath(); ctx.moveTo(edge, y); ctx.lineTo(tip, y); ctx.lineTo(edge, y + bh); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(edge, y + bh); ctx.lineTo(tip, y); ctx.stroke();
     }
     if (bw > 30) {
       ctx.save(); ctx.beginPath(); ctx.rect(x0, y, bw, bh); ctx.clip();
@@ -941,6 +1757,20 @@ function draw() {
     });
   }
   ctx.globalAlpha = 1;
+
+  ctx.fillStyle = "#3dd6c3";
+  const bottom = h - TICKS;
+  if (markA != null) { ctx.fillRect(markA - 1, 0, 2, bottom); ctx.fillRect(markA, 0, 7, 2); ctx.fillRect(markA, bottom - 2, 7, 2); }
+  if (markB != null) { ctx.fillRect(markB - 1, 0, 2, bottom); ctx.fillRect(markB - 7, 0, 7, 2); ctx.fillRect(markB - 7, bottom - 2, 7, 2); }
+
+  if (boxSelect) {
+    ctx.fillStyle = "rgba(255,255,255,.08)"; ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    const bx = Math.min(boxSelect.x0, boxSelect.x1), by = Math.min(boxSelect.y0, boxSelect.y1);
+    const bw = Math.abs(boxSelect.x1 - boxSelect.x0), bh = Math.abs(boxSelect.y1 - boxSelect.y0);
+    ctx.fillRect(bx, by, bw, bh); ctx.strokeRect(bx + 0.5, by + 0.5, bw, bh);
+    ctx.setLineDash([]);
+  }
 
   const px = x(video.currentTime);
   ctx.fillStyle = "#fff";
@@ -974,6 +1804,874 @@ video.addEventListener("pause", () => { if (state.file && !video.seeking && !vid
 video.addEventListener("play", () => requestAnimationFrame(tick));
 window.addEventListener("resize", draw);
 
+// ------------------------------------------------------------------ In / Out on the timeline
+// In is the start of the frame it is set on, Out the end of its frame (so In and Out on the
+// same frame mark that one frame). With both set, the palette's pick takes the range's length.
+
+const markDone = () => !!state.mark && state.mark.in_ms != null && state.mark.out_ms != null && state.mark.out_ms > state.mark.in_ms;
+const markLenS = () => (markDone() ? (state.mark.out_ms - state.mark.in_ms) / 1000 : 0);
+function setMark(which, ms) {
+  const m = state.mark || (state.mark = { in_ms: null, out_ms: null });
+  if (which === "in") { m.in_ms = ms; if (m.out_ms != null && m.out_ms <= ms) m.out_ms = null; }
+  else { m.out_ms = ms; if (m.in_ms != null && m.in_ms >= ms) m.in_ms = null; }
+  markChanged(which === "in" ? "to" : "from");
+}
+/**
+ * Moves one edge of the In–Out range to frame boundary `frame` (from a drag on the timeline or
+ * on the palette). The palette's pick grows or shrinks on that same side, so the range can
+ * only grow as far as the recording goes.
+ */
+function setMarkEdge(which, frame) {
+  const m = state.mark, sel = palette.buffer && markDone() ? palette.sel : null;
+  if (which === "in") {
+    const outF = m.out_ms != null ? frameOfMs(m.out_ms) : lastFrame() + 1;
+    let lo = 0;
+    if (sel) lo = Math.max(lo, Math.ceil(outF - sel.to * state.fps - 1e-6));
+    m.in_ms = msOfFrame(Math.max(lo, Math.min(outF - 1, frame)));
+  } else {
+    const inF = m.in_ms != null ? frameOfMs(m.in_ms) : 0;
+    let hi = lastFrame() + 1;
+    if (sel) hi = Math.min(hi, Math.floor(inF + (palette.buffer.duration - sel.from) * state.fps + 1e-6));
+    m.out_ms = msOfFrame(Math.min(hi, Math.max(inF + 1, frame)));
+  }
+  markChanged(which === "in" ? "to" : "from");
+}
+function clearMark() { if (state.mark) { state.mark = null; markChanged(); } }
+/** `anchor`: which end of the palette's pick stays put when the range's length changes. */
+function markChanged(anchor) {
+  fitSelToMark(anchor);
+  renderMark();
+  renderPaletteBar();
+  draw();
+  drawSpectro();
+}
+function renderMark() {
+  const m = state.mark, b = $("markInfo");
+  b.hidden = !m;
+  if (!m) return;
+  const part = (label, ms) => `${label} ${ms == null ? "–" : fmt(ms)}`;
+  b.textContent = `${part("In", m.in_ms)} · ${part("Out", m.out_ms)}${markDone() ? ` (${markLenS().toFixed(2)} s)` : ""} ✕`;
+}
+$("markIn").onclick = () => setMark("in", nowMs());
+$("markOut").onclick = () => setMark("out", msOfFrame(frameOf(video.currentTime) + 1));
+$("markInfo").onclick = clearMark;
+
+// ------------------------------------------------------------------ sound palette
+// A long recording (a library file, a session of takes) shown as a spectrogram. Drag over it
+// to pick a part and place that part at the frame on screen; or mark In and Out on the
+// timeline first, and the pick gets exactly that length: slide it along the recording to find
+// the right bit, then place it to fill the range. A placed part is cut into a WAV of its own,
+// so the long file is never copied into the session or the Blender export.
+
+const spectro = $("spectro"), sctx = spectro.getContext("2d");
+const SPEC_FFT = 1024, SPEC_ROWS = 128, SPEC_TICKS = 16, MIN_PICK_S = 0.005;
+const palette = {
+  name: "", fileName: "", buffer: null, info: null,
+  spec: null,        // {cols, hopS, data: Uint8Array cols × SPEC_ROWS, low, top (Hz)}
+  progress: "",      // shown while loading
+  loading: 0,        // token of the latest load
+  view: [0, 1],      // visible part, as fractions of the recording
+  sel: null,         // the pick: {from, to} in seconds of the recording
+  cursor: 0,         // where a preview without a pick starts
+  preview: null,     // {node, withVideo, time(): seconds of the recording now playing}
+  layer: null, layerKey: "",
+  restoreTried: false,
+};
+const PALETTE_KEY = "foleyrec:palette";
+const paletteSaved = (() => {
+  try { const v = JSON.parse(localStorage.getItem(PALETTE_KEY) || "null"); return v && typeof v === "object" ? v : {}; } catch (_) { return {}; }
+})();
+/** Remembers which palette sounds are loaded, the one showing, and each one's pick, view and boost. */
+function storePalette() {
+  stashPalette();
+  const list = shelf.list.map((e) => ({ key: e.key, fileName: e.fileName, boost: e.boost, sel: e.sel, cursor: e.cursor, view: e.view }));
+  try { localStorage.setItem(PALETTE_KEY, JSON.stringify({ open: !$("palette").hidden, current: palette.key || "", list })); } catch (_) {}
+}
+
+// Used parts: every part placed from a recording is remembered (in this browser, for every
+// video), and shown as a strip along the top of the spectrogram, so new parts can be picked.
+// A part is "on the timeline" while a sound cut from it (or a copy) is placed in this video.
+const USED_KEY = "foleyrec:palette-used", USED_MAX = 500, USED_FILES = 40, USED_STRIP = 8;
+const usedStore = (() => {
+  try { const v = JSON.parse(localStorage.getItem(USED_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch (_) { return {}; }
+})();
+const usedParts = () => (palette.key && Array.isArray(usedStore[palette.key]) ? usedStore[palette.key] : []);
+function saveUsed() {
+  // Only the most recently used recordings are kept.
+  const keys = Object.keys(usedStore);
+  if (keys.length > USED_FILES) {
+    const last = (k) => usedStore[k].reduce((m, u) => (u.at > m ? u.at : m), "");
+    keys.sort((a, b) => (last(a) < last(b) ? 1 : -1)).slice(USED_FILES).forEach((k) => delete usedStore[k]);
+  }
+  try { localStorage.setItem(USED_KEY, JSON.stringify(usedStore)); } catch (_) {}
+}
+function rememberUsed(from, to, file) {
+  const list = usedStore[palette.key] || (usedStore[palette.key] = []);
+  list.push({ from: Math.round(from * 1000) / 1000, to: Math.round(to * 1000) / 1000, file, at: new Date().toISOString() });
+  list.splice(0, Math.max(0, list.length - USED_MAX));
+  saveUsed();
+}
+function forgetUsed() {
+  if (!palette.key || !usedParts().length) return;
+  if (!confirm(`Forget which parts of “${palette.name}” have been used? Sounds already placed stay where they are.`)) return;
+  delete usedStore[palette.key];
+  saveUsed();
+  renderPaletteBar(); drawSpectro();
+}
+/** File names of the sounds placed in this video, to tell which used parts are on its timeline. */
+const placedFiles = () => new Set(state.clips.map((c) => c.fileName));
+/** Used parts overlapping seconds `from`..`to`: {count, onTimeline}. */
+function usedIn(from, to) {
+  const placed = placedFiles();
+  let count = 0, onTimeline = 0;
+  for (const u of usedParts()) if (u.from < to && u.to > from) { count++; if (placed.has(u.file)) onTimeline++; }
+  return { count, onTimeline };
+}
+
+// Boost: a gain in dB on the pick, heard in Preview and written into the placed part (so the
+// sound's own vol slider still starts at 0 dB). Each palette sound keeps its own.
+const BOOST_DB = [-12, 24];
+palette.boost = 0;
+
+// Several palette sounds can be loaded at once: each gets a tab above the spectrogram, and
+// switching keeps each one's pick, view and boost. Their audio sits in the audio store under
+// "palette:<key>"; only the few used last stay decoded in memory, the others are decoded
+// again when shown.
+const PALETTE_KEEP = 3;
+const validSel = (v) => (v && Number.isFinite(v.from) && Number.isFinite(v.to) && v.from >= 0 && v.to > v.from ? { from: v.from, to: v.to } : null);
+const validView = (v) => (Array.isArray(v) && v.length === 2 && v[0] >= 0 && v[1] <= 1 && v[1] > v[0] ? [v[0], v[1]] : [0, 1]);
+const newShelfEntry = (key, fileName, saved = {}) => ({
+  key, fileName, name: fileName.replace(/\.[^.]+$/, ""), boost: clampTo(BOOST_DB, Number(saved.boost) || 0),
+  sel: validSel(saved.sel), cursor: Math.max(0, Number(saved.cursor) || 0), view: validView(saved.view),
+  buffer: null, info: null, spec: null, at: 0,
+});
+const shelf = {
+  list: (Array.isArray(paletteSaved.list) ? paletteSaved.list : [])
+    .filter((e) => e && typeof e.key === "string" && typeof e.fileName === "string")
+    .map((e) => newShelfEntry(e.key, e.fileName, e)),
+  // Saved before several sounds could be loaded: one sound, under "palette:source".
+  legacy: !Array.isArray(paletteSaved.list) && typeof paletteSaved.fileName === "string" ? paletteSaved.fileName : "",
+};
+const shelfEntry = (key) => shelf.list.find((e) => e.key === key);
+/** Keeps what the palette shows now (pick, view, boost and the decoded audio) with its sound's entry. */
+function stashPalette() {
+  const e = palette.key && shelfEntry(palette.key);
+  if (!e) return;
+  Object.assign(e, { boost: palette.boost, sel: palette.sel ? { from: palette.sel.from, to: palette.sel.to } : null, cursor: palette.cursor, view: palette.view });
+  if (palette.spec) Object.assign(e, { buffer: palette.buffer, info: palette.info, spec: palette.spec });
+}
+/** Frees the decoded audio of all but the palette sounds shown last. */
+function dropDecoded() {
+  const decoded = shelf.list.filter((e) => e.spec && e.key !== palette.key).sort((a, b) => b.at - a.at);
+  for (const e of decoded.slice(PALETTE_KEEP - 1)) Object.assign(e, { buffer: null, info: null, spec: null });
+}
+const boostGain = () => Math.pow(10, palette.boost / 20);
+let previewGainNode = null;
+const peakCache = { buffer: null, key: "", peak: 0 };
+/** Loudest sample (0..1, any channel) of the pick, or from the cursor to the end without one. */
+function pickPeak() {
+  const b = palette.buffer;
+  if (!b) return 0;
+  const sel = palette.sel, from = sel ? sel.from : palette.cursor, to = sel ? sel.to : b.duration, key = `${from}|${to}`;
+  if (peakCache.buffer === b && peakCache.key === key) return peakCache.peak;
+  const i0 = Math.max(0, Math.floor(from * b.sampleRate)), i1 = Math.min(b.length, Math.ceil(to * b.sampleRate));
+  let peak = 0;
+  for (let ch = 0; ch < b.numberOfChannels; ch++) {
+    const d = b.getChannelData(ch);
+    for (let i = i0; i < i1; i++) { const v = d[i] < 0 ? -d[i] : d[i]; if (v > peak) peak = v; }
+  }
+  Object.assign(peakCache, { buffer: b, key, peak });
+  return peak;
+}
+function setBoost(db) {
+  palette.boost = clampTo(BOOST_DB, db);
+  if (previewGainNode) previewGainNode.gain.value = boostGain();
+  storePalette();
+  renderPaletteBar();
+}
+
+// FFT (radix 2), used two frames at a time: one in the real part, the next in the imaginary.
+const fftTables = (() => {
+  const N = SPEC_FFT, bits = Math.log2(N), rev = new Uint32Array(N), cos = new Float64Array(N / 2), sin = new Float64Array(N / 2), win = new Float64Array(N);
+  for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; }
+  for (let i = 0; i < N / 2; i++) { cos[i] = Math.cos(-2 * Math.PI * i / N); sin[i] = Math.sin(-2 * Math.PI * i / N); }
+  for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+  return { rev, cos, sin, win };
+})();
+function fft(re, im) {
+  const N = re.length, { rev, cos, sin } = fftTables;
+  for (let i = 0; i < N; i++) {
+    const j = rev[i];
+    if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let size = 2; size <= N; size <<= 1) {
+    const half = size >> 1, step = N / size;
+    for (let start = 0; start < N; start += size) {
+      for (let k = 0; k < half; k++) {
+        const a = start + k, b = a + half, wr = cos[k * step], wi = sin[k * step];
+        const tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+  }
+}
+
+/** Spectrogram of `buffer` on a log frequency scale, in 0..255 (−90 dB..loudest). Null if a newer load started. */
+async function computeSpectrogram(buffer, token) {
+  const N = SPEC_FFT, sr = buffer.sampleRate, len = buffer.length;
+  const chans = [...Array(buffer.numberOfChannels)].map((_, i) => buffer.getChannelData(i)), mix = 1 / chans.length;
+  // A column every 5 ms, fewer for very long files so it stays quick to draw.
+  const hop = Math.max(Math.round(sr / 200), Math.ceil(len / 60000)), cols = Math.max(1, Math.ceil(len / hop));
+  const data = new Uint8Array(cols * SPEC_ROWS);
+  const binHz = sr / N, top = sr / 2, low = Math.min(40, top / 4);
+  const rowLo = new Uint16Array(SPEC_ROWS), rowHi = new Uint16Array(SPEC_ROWS);
+  for (let r = 0; r < SPEC_ROWS; r++) {
+    const f0 = low * Math.pow(top / low, r / SPEC_ROWS), f1 = low * Math.pow(top / low, (r + 1) / SPEC_ROWS);
+    rowLo[r] = Math.min(N / 2 - 1, Math.floor(f0 / binHz));
+    rowHi[r] = Math.min(N / 2 + 1, Math.max(rowLo[r] + 1, Math.ceil(f1 / binHz)));
+  }
+  const re = new Float64Array(N), im = new Float64Array(N), p1 = new Float64Array(N / 2 + 1), p2 = new Float64Array(N / 2 + 1);
+  const win = fftTables.win, ref = (N / 4) ** 2;   // power of a full-scale sine through the Hann window
+  const sample = (i) => {
+    if (i < 0 || i >= len) return 0;
+    let s = 0;
+    for (const ch of chans) s += ch[i];
+    return s * mix;
+  };
+  const store = (col, p) => {
+    for (let r = 0; r < SPEC_ROWS; r++) {
+      let m = 0;
+      for (let k = rowLo[r]; k < rowHi[r]; k++) if (p[k] > m) m = p[k];
+      const db = 10 * Math.log10(m / ref + 1e-12);
+      data[col * SPEC_ROWS + r] = Math.max(0, Math.min(255, Math.round((db + 90) / 90 * 255)));
+    }
+  };
+  for (let c = 0; c < cols; c += 2) {
+    const second = c + 1 < cols;
+    for (let n = 0; n < N; n++) {
+      const i = c * hop - N / 2 + n;
+      re[n] = sample(i) * win[n];
+      im[n] = second ? sample(i + hop) * win[n] : 0;
+    }
+    fft(re, im);
+    for (let k = 0; k <= N / 2; k++) {
+      const j = (N - k) % N;
+      const ar = re[k] + re[j], ai = im[k] - im[j];   // 2 × spectrum of the first frame
+      const br = im[k] + im[j], bi = re[j] - re[k];   // 2 × spectrum of the second
+      p1[k] = (ar * ar + ai * ai) / 4; p2[k] = (br * br + bi * bi) / 4;
+    }
+    store(c, p1);
+    if (second) store(c + 1, p2);
+    if (c % 1024 === 0) {
+      palette.progress = `Drawing the spectrogram… ${Math.round(c / cols * 100)}%`;
+      drawSpectro();
+      await new Promise((r) => setTimeout(r));
+      if (token !== palette.loading) return null;
+    }
+  }
+  // Quiet recordings are lifted so their loudest spot reaches the top of the colour scale.
+  let max = 0;
+  for (let i = 0; i < data.length; i++) if (data[i] > max) max = data[i];
+  const lift = 255 - max;
+  if (lift > 0 && max > 0) for (let i = 0; i < data.length; i++) if (data[i]) data[i] += lift;
+  return { cols, hopS: hop / sr, data, low, top };
+}
+
+// Colours from black through purple and red to pale yellow, loud is bright.
+const SPEC_LUT = (() => {
+  const stops = [[0, 0, 0, 4], [0.25, 59, 15, 112], [0.5, 140, 41, 129], [0.7, 222, 73, 104], [0.85, 254, 159, 109], [1, 252, 253, 191]];
+  const lut = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let s = 1;
+    while (stops[s][0] < t) s++;
+    const a = stops[s - 1], b = stops[s], f = (t - a[0]) / (b[0] - a[0]);
+    for (let k = 0; k < 3; k++) lut[i * 3 + k] = Math.round(a[k + 1] + (b[k + 1] - a[k + 1]) * f);
+  }
+  return lut;
+})();
+
+/** The visible part of the spectrogram as an image one device pixel per column, redrawn only when the view changes. */
+function specLayer(w, dpr) {
+  const spec = palette.spec, [v0, v1] = palette.view, pw = Math.max(1, Math.round(w * dpr));
+  const key = [v0, v1, pw].join();
+  if (palette.layer && palette.layerKey === key) return palette.layer;
+  const img = new ImageData(pw, SPEC_ROWS), dur = palette.buffer.duration, perS = 1 / spec.hopS;
+  for (let px = 0; px < pw; px++) {
+    const t0 = (v0 + (px / pw) * (v1 - v0)) * dur, t1 = (v0 + ((px + 1) / pw) * (v1 - v0)) * dur;
+    const c0 = Math.min(spec.cols - 1, Math.max(0, Math.round(t0 * perS))), c1 = Math.max(c0 + 1, Math.min(spec.cols, Math.round(t1 * perS)));
+    for (let r = 0; r < SPEC_ROWS; r++) {
+      let m = 0;
+      for (let c = c0; c < c1; c++) { const v = spec.data[c * SPEC_ROWS + r]; if (v > m) m = v; }
+      const o = ((SPEC_ROWS - 1 - r) * pw + px) * 4;
+      img.data[o] = SPEC_LUT[m * 3]; img.data[o + 1] = SPEC_LUT[m * 3 + 1]; img.data[o + 2] = SPEC_LUT[m * 3 + 2]; img.data[o + 3] = 255;
+    }
+  }
+  const layer = palette.layer || (palette.layer = document.createElement("canvas"));
+  layer.width = pw; layer.height = SPEC_ROWS;
+  layer.getContext("2d").putImageData(img, 0, 0);
+  palette.layerKey = key;
+  return layer;
+}
+
+const specX = (t, w) => ((t / palette.buffer.duration - palette.view[0]) / (palette.view[1] - palette.view[0])) * w;
+
+function drawSpectro() {
+  if ($("palette").hidden) return;
+  const dpr = window.devicePixelRatio || 1, w = spectro.clientWidth, h = spectro.clientHeight, sh = h - SPEC_TICKS;
+  if (spectro.width !== Math.round(w * dpr) || spectro.height !== Math.round(h * dpr)) {
+    spectro.width = Math.round(w * dpr); spectro.height = Math.round(h * dpr);
+  }
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sctx.clearRect(0, 0, w, h);
+  const spec = palette.spec;
+  if (!spec) {
+    sctx.fillStyle = "#a9aeb8"; sctx.font = "13px system-ui, sans-serif"; sctx.textAlign = "center";
+    sctx.fillText(palette.progress || "Click here or drop a long sound file on this panel to load it.", w / 2, sh / 2 + 4);
+    sctx.textAlign = "start";
+    spectro.style.cursor = palette.progress ? "progress" : "pointer";
+    return;
+  }
+  sctx.imageSmoothingEnabled = true;
+  sctx.drawImage(specLayer(w, dpr), 0, 0, w, sh);
+  const dur = palette.buffer.duration, [v0, v1] = palette.view, x = (t) => specX(t, w);
+
+  sctx.font = "10px ui-monospace, Consolas, monospace"; sctx.fillStyle = "rgba(255,255,255,.6)";
+  for (const f of [100, 1000, 10000]) {
+    if (f <= spec.low || f >= spec.top) continue;
+    const y = sh * (1 - Math.log(f / spec.low) / Math.log(spec.top / spec.low));
+    sctx.fillRect(0, y, 5, 1);
+    sctx.fillText(f >= 1000 ? f / 1000 + "k" : String(f), 7, y + 3);
+  }
+
+  const visible = (v1 - v0) * dur, step = [0.01, 0.05, 0.1, 0.5, 1, 2, 5, 10, 30, 60, 300, 600].find((s) => visible / s <= 12) || 1800;
+  sctx.fillStyle = "#6b7280"; sctx.font = "11px ui-monospace, Consolas, monospace";
+  for (let i = Math.ceil((v0 * dur) / step), t = i * step; t <= v1 * dur; t = ++i * step) {
+    sctx.fillRect(x(t), sh, 1, 5);
+    sctx.fillText(step < 0.1 ? t.toFixed(2) : step < 1 ? t.toFixed(1) : fmt(t * 1000).slice(0, -4), x(t) + 3, h - 3);
+  }
+
+  const sel = palette.sel;
+  if (sel) {
+    const a = x(sel.from), b = x(sel.to);
+    sctx.fillStyle = "rgba(0,0,0,.55)";
+    sctx.fillRect(0, 0, Math.max(0, a), sh);
+    sctx.fillRect(b, 0, Math.max(0, w - b), sh);
+    sctx.fillStyle = "rgba(61,214,195,.12)"; sctx.fillRect(a, 0, b - a, sh);
+    sctx.strokeStyle = "#3dd6c3"; sctx.lineWidth = 2;
+    sctx.strokeRect(a, 1, Math.max(1, b - a), sh - 2);
+    // Grips: an edge can be dragged (with In and Out set, that end of the range moves too).
+    sctx.fillStyle = "#3dd6c3";
+    sctx.fillRect(a - 2, sh / 2 - 10, 4, 20); sctx.fillRect(b - 2, sh / 2 - 10, 4, 20);
+  } else {
+    sctx.fillStyle = "#3dd6c3"; sctx.fillRect(x(palette.cursor) - 0.5, 0, 1, sh);
+  }
+  // Used parts, along the top: dim if used before, bright if on this video's timeline now.
+  const used = usedParts();
+  if (used.length) {
+    sctx.fillStyle = "rgba(16,17,20,.85)"; sctx.fillRect(0, 0, w, USED_STRIP);
+    const placed = placedFiles(), part = (u) => { const a = x(u.from), b = x(u.to); if (b >= 0 && a <= w) sctx.fillRect(a, 1, Math.max(2, b - a), USED_STRIP - 2); };
+    sctx.fillStyle = "rgba(245,165,36,.4)"; used.filter((u) => !placed.has(u.file)).forEach(part);
+    sctx.fillStyle = "#F5A524"; used.filter((u) => placed.has(u.file)).forEach(part);
+  }
+  if (palette.preview) {
+    sctx.fillStyle = "#fff"; sctx.fillRect(x(palette.preview.time()) - 1, 0, 2, sh);
+  }
+}
+
+function renderPaletteBar() {
+  const sel = palette.sel, len = sel ? sel.to - sel.from : 0, fill = markDone();
+  $("paletteName").textContent = palette.fileName ? palette.name : "";
+  $("paletteName").title = palette.fileName;
+  $("paletteName").hidden = shelf.list.length > 0;   // the tabs show it
+  const tabs = shelf.list.map((e, i) => `<span class="chip${e.key === palette.key ? " on" : ""}">
+      <button data-pal="${i}" title="Show “${escapeHtml(e.fileName)}” in the palette${i < 9 ? ` (Alt+${i + 1})` : ""}">${i < 9 ? `<kbd>Alt ${i + 1}</kbd>` : ""}${escapeHtml(e.name)}</button>
+      <button class="x" data-unpal="${i}" title="Take off the palette (the file itself stays where it is)" aria-label="Take ${escapeHtml(e.name)} off the palette">✕</button>
+    </span>`).join("");
+  const shelfEl = $("paletteShelf");
+  shelfEl.hidden = !shelf.list.length;
+  if (shelfEl.dataset.html !== tabs) { shelfEl.innerHTML = tabs; shelfEl.dataset.html = tabs; }   // not rebuilt while dragging a pick
+  $("paletteSel").textContent = sel ? `${fmt(sel.from * 1000)} – ${fmt(sel.to * 1000)} · ${len.toFixed(2)} s`
+    : palette.buffer ? `${fmt(palette.buffer.duration * 1000)} long · drag over it to pick a part` : "";
+  // Warn when the pick reuses a part already used.
+  const reuse = sel && palette.spec ? usedIn(sel.from, sel.to) : { count: 0 };
+  $("paletteReuse").hidden = !reuse.count;
+  $("paletteReuse").textContent = reuse.onTimeline ? `on the timeline${reuse.count > 1 ? ` · used ${reuse.count}×` : ""}` : `used ${reuse.count}× before`;
+  $("paletteReuse").classList.toggle("now", !!reuse.onTimeline);
+  $("paletteForget").hidden = !palette.spec || !usedParts().length;
+  const place = $("palettePlace");
+  place.textContent = fill ? "Fill In–Out" : "Place at frame";
+  place.title = fill ? `Place the pick at In (${fmt(state.mark.in_ms)}), in the highlighted group (Enter)`
+    : "Place the pick at the frame on screen, in the highlighted group (Enter). Mark In and Out on the timeline to pick a part of exactly that length.";
+  place.disabled = !state.file || !palette.buffer || !sel || len < MIN_PICK_S;
+  const peak = pickPeak(), peakDb = peak > 0 ? 20 * Math.log10(peak) + palette.boost : -Infinity, clips = peakDb > 0.05;
+  $("paletteBoost").value = palette.boost;
+  $("paletteBoostReset").textContent = `${signed(palette.boost)} dB`;
+  $("paletteBoostReset").classList.toggle("changed", palette.boost !== 0);
+  const peakEl = $("palettePeak");
+  peakEl.textContent = peak > 0 ? `peak ${signed(peakDb)}` : "";
+  peakEl.classList.toggle("clip", clips);
+  peakEl.title = clips ? "With this boost the pick goes over 0 dB and will clip in the placed part: turn it down, or press fit"
+    : "Loudest point of the pick with the boost, in dB below full scale";
+  $("paletteBoostFit").disabled = !(peak > 0);
+  const prev = $("palettePreview");
+  prev.disabled = !palette.buffer;
+  prev.textContent = palette.preview ? "■ Stop" : fill && sel && state.file ? "▶ Preview with video" : "▶ Preview";
+}
+
+function showPalette(on) {
+  if (!on) stopPreview();
+  $("palette").hidden = !on;
+  $("paletteToggle").classList.toggle("on", on);
+  storePalette();
+  if (on && !palette.key && !palette.restoreTried) {
+    // The palette sounds from last time come back from this browser's storage.
+    palette.restoreTried = true;
+    restorePalette();
+  }
+  renderPaletteBar();
+  drawSpectro();
+}
+
+async function restorePalette() {
+  if (shelf.legacy) {
+    const fileName = shelf.legacy, blob = await audioStore.get("palette:source");
+    shelf.legacy = "";
+    if (blob && !palette.key) await loadPaletteSounds([new File([blob], fileName, { type: blob.type })]);
+    audioStore.del("palette:source");
+    return;
+  }
+  const e = shelfEntry(paletteSaved.current) || shelf.list[shelf.list.length - 1];
+  if (e && !palette.key) showPaletteSound(e);
+}
+
+/** Adds sound files to the palette (one already there is just shown) and shows the last. */
+async function loadPaletteSounds(files) {
+  let last = null, lastFile = null;
+  for (const file of files) {
+    const key = `${file.name}:${file.size}`;
+    let e = shelfEntry(key);
+    if (!e) {
+      e = newShelfEntry(key, file.name);
+      shelf.list.push(e);
+      audioStore.put("palette:" + key, file);
+    }
+    last = e; lastFile = file;
+  }
+  if (last) await showPaletteSound(last, lastFile);
+}
+
+/** Shows a palette sound, decoding it (from `file`, or the copy kept in this browser) if needed. */
+async function showPaletteSound(entry, file) {
+  if (!entry) return;
+  if (palette.key === entry.key && (palette.spec || palette.progress)) { if ($("palette").hidden) showPalette(true); return; }
+  stashPalette();
+  const token = ++palette.loading;
+  stopPreview();
+  entry.at = Date.now();
+  palette.restoreTried = true;
+  Object.assign(palette, { name: entry.name, fileName: entry.fileName, key: entry.key, boost: entry.boost,
+    sel: entry.sel ? { from: entry.sel.from, to: entry.sel.to } : null, cursor: entry.cursor || 0, view: [...entry.view],
+    buffer: entry.buffer, info: entry.info, spec: entry.spec, layerKey: "", progress: entry.spec ? "" : "Reading…" });
+  if ($("palette").hidden) showPalette(true); else storePalette();
+  renderPaletteBar(); drawSpectro();
+  if (palette.spec) { fitSelToMark(); renderPaletteBar(); drawSpectro(); return; }
+  try {
+    const blob = file || await audioStore.get("palette:" + entry.key);
+    if (token !== palette.loading) return;
+    if (!blob) throw new Error("not kept");
+    const bytes = await blob.arrayBuffer();
+    const info = wavInfo(bytes);
+    // A WAV is decoded at its own rate, so parts cut from it are the original samples.
+    let decoder = audioContext();
+    if (info && info.channels > 0 && info.sample_rate >= 3000 && info.sample_rate <= 768000) {
+      try { decoder = new OfflineAudioContext(info.channels, 1, info.sample_rate); } catch (_) { /* rate not supported: decoded at the playback rate */ }
+    }
+    const buffer = await decoder.decodeAudioData(bytes);
+    if (token !== palette.loading) return;
+    palette.buffer = buffer; palette.info = info;
+    // A saved pick or cursor past the end (should not happen for the same file) is dropped.
+    if (palette.sel && palette.sel.to > buffer.duration) palette.sel = null;
+    if (palette.cursor > buffer.duration) palette.cursor = 0;
+    const spec = await computeSpectrogram(buffer, token);
+    if (!spec) return;
+    palette.spec = spec; palette.layerKey = ""; palette.progress = "";
+    Object.assign(entry, { buffer, info, spec });
+    dropDecoded();
+    fitSelToMark();
+  } catch (_) {
+    if (token !== palette.loading) return;
+    shelf.list = shelf.list.filter((e) => e !== entry);
+    audioStore.del("palette:" + entry.key);
+    Object.assign(palette, { name: "", fileName: "", key: "", buffer: null, info: null, spec: null, sel: null, progress: "" });
+    storePalette();
+    say(file ? `Could not read “${escapeHtml(entry.fileName)}” as sound.`
+      : `“${escapeHtml(entry.fileName)}” is no longer kept in this browser, so it was taken off the palette. Load the file again.`, true);
+  }
+  renderPaletteBar(); drawSpectro();
+}
+
+/** Takes a sound off the palette; if it was showing, the next one (or none) is shown. */
+function removePaletteSound(entry) {
+  const i = shelf.list.indexOf(entry);
+  if (i < 0) return;
+  shelf.list.splice(i, 1);
+  audioStore.del("palette:" + entry.key);
+  if (entry.key === palette.key) {
+    ++palette.loading;   // a load still running for it stops
+    stopPreview();
+    Object.assign(palette, { name: "", fileName: "", key: "", buffer: null, info: null, spec: null, sel: null, cursor: 0, view: [0, 1], boost: 0, progress: "", layerKey: "" });
+    const next = shelf.list[Math.min(i, shelf.list.length - 1)];
+    if (next) { showPaletteSound(next); return; }
+  }
+  storePalette();
+  renderPaletteBar(); drawSpectro();
+}
+$("paletteShelf").addEventListener("click", (e) => {
+  const show = e.target.closest("[data-pal]"), drop = e.target.closest("[data-unpal]");
+  if (show) showPaletteSound(shelf.list[Number(show.dataset.pal)]);
+  else if (drop) removePaletteSound(shelf.list[Number(drop.dataset.unpal)]);
+});
+
+/**
+ * With In and Out set, the pick takes their length, keeping its `anchor` end ("from" or "to")
+ * where it is (a new pick starts at the cursor).
+ */
+function fitSelToMark(anchor = "from") {
+  if (!palette.buffer || !markDone()) return;
+  const dur = palette.buffer.duration, len = Math.min(markLenS(), dur);
+  if (markLenS() > dur + 1e-3) say(`The In–Out range is longer than “${escapeHtml(palette.name)}”, so the whole sound is picked.`);
+  const sel = palette.sel;
+  moveSelTo(!sel ? palette.cursor : anchor === "to" ? sel.to - len : sel.from, len);
+  // Keep the pick in view.
+  const [v0, v1] = palette.view, span = v1 - v0, f0 = palette.sel.from / dur, f1 = palette.sel.to / dur;
+  if (f1 - f0 > span) palette.view = [0, 1];
+  else if (f0 < v0 || f1 > v1) { const s = Math.min(1 - span, Math.max(0, (f0 + f1) / 2 - span / 2)); palette.view = [s, s + span]; }
+}
+function moveSelTo(from, len = palette.sel.to - palette.sel.from) {
+  from = Math.max(0, Math.min(palette.buffer.duration - len, from));
+  palette.sel = { from, to: from + len };
+}
+
+// Previewing: the pick on its own, or (with In and Out set) over the video playing that range.
+let previewToken = 0;
+function stopPreview() {
+  previewToken++;
+  const p = palette.preview;
+  if (!p) return;
+  palette.preview = null;
+  previewGainNode = null;
+  try { if (p.node) p.node.stop(); } catch (_) {}
+  if (p.withVideo && !video.paused) video.pause();
+  renderPaletteBar(); drawSpectro();
+}
+function previewTick() {
+  const p = palette.preview;
+  if (!p) return;
+  if (p.withVideo && video.currentTime >= p.endS) { stopPreview(); return; }
+  drawSpectro();
+  requestAnimationFrame(previewTick);
+}
+async function togglePreview() {
+  if (palette.preview) { stopPreview(); return; }
+  if (!palette.buffer) return;
+  const sel = palette.sel, from = sel ? sel.from : palette.cursor, to = sel ? sel.to : palette.buffer.duration;
+  if (to - from < MIN_PICK_S) return;
+  const token = ++previewToken, ac = audioContext();
+  if (ac.state === "suspended") await ac.resume();
+  const play = (offset, rate) => {
+    const node = ac.createBufferSource();
+    node.buffer = palette.buffer;
+    node.playbackRate.value = rate;
+    previewGainNode = ac.createGain();
+    previewGainNode.gain.value = boostGain();
+    node.connect(previewGainNode).connect(ac.destination);
+    node.start(0, from + offset, Math.max(0.001, to - from - offset));
+    return node;
+  };
+  if (sel && markDone() && state.file) {
+    const inS = state.mark.in_ms / 1000;
+    // Pausing parks the video on a frame (a seek of its own): let that start before seeking to In.
+    if (!video.paused) { video.pause(); await new Promise((r) => setTimeout(r, 0)); }
+    if (token !== previewToken) return;
+    video.currentTime = inS + 1e-4;
+    await Promise.race([new Promise((r) => video.addEventListener("seeked", r, { once: true })), new Promise((r) => setTimeout(r, 1500))]);
+    if (token !== previewToken) return;
+    const p = palette.preview = { withVideo: true, node: null, endS: state.mark.out_ms / 1000, time: () => Math.min(to, from + Math.max(0, video.currentTime - inS)) };
+    video.addEventListener("playing", () => {
+      if (palette.preview === p) p.node = play(Math.max(0, video.currentTime - inS), video.playbackRate || 1);
+    }, { once: true });
+    video.play();
+  } else {
+    const at = ac.currentTime, node = play(0, 1);
+    const p = palette.preview = { withVideo: false, node, time: () => Math.min(to, from + ac.currentTime - at) };
+    node.onended = () => { if (palette.preview === p) stopPreview(); };
+  }
+  renderPaletteBar();
+  requestAnimationFrame(previewTick);
+}
+for (const ev of ["pause", "seeking"]) video.addEventListener(ev, () => { if (palette.preview && palette.preview.withVideo) stopPreview(); });
+
+/** Cuts the pick into a WAV of its own and places it at In (or the frame on screen), in the highlighted group. */
+async function placeFromPalette() {
+  const sel = palette.sel;
+  if (!state.file) { say("Open the video first, then place sounds.", true); return; }
+  if (!palette.buffer || !sel || sel.to - sel.from < MIN_PICK_S) { say("Drag over the spectrogram to pick a part first.", true); return; }
+  stopPreview();
+  const dur = palette.buffer.duration, len = sel.to - sel.from, at = markDone() ? state.mark.in_ms : nowMs();
+  // A cut inside the recording would click: with Auto fade on, it fades there (in the file itself).
+  const fade = autoFade.on ? Math.min(autoFade.ms / 1000, len / 2) : 0;
+  const bits = palette.info && palette.info.bit_depth <= 16 ? 16 : 24;
+  const clipped = pickPeak() * boostGain() > 1.006;   // over 0 dB (+0.05 dB of slack)
+  const { blob } = wavOf(palette.buffer, sel.from, len, bits, sel.from > 5e-4 ? fade : 0, sel.to < dur - 5e-4 ? fade : 0, boostGain());
+  const fromMs = Math.round(sel.from * 1000), toMs = Math.round(sel.to * 1000);
+  const base = palette.fileName.replace(/\.[^.]+$/, "") || "palette";
+  try {
+    const c = await makeClip(blob, `${base}_${fromMs}-${toMs}.wav`, {
+      name: `${palette.name} ${fmt(fromMs)}`, start_ms: at,
+      notes: `From ${palette.fileName}, ${fmt(fromMs)} to ${fmt(toMs)}${palette.boost ? `, boosted ${signed(palette.boost)} dB` : ""}`,
+    });
+    video.pause();
+    rememberUsed(sel.from, sel.to, c.fileName);
+    c.group = groupForNew(c.name);
+    placeClip(c);
+    if (markDone()) { state.mark = null; markChanged(); }
+    if (clipped) say(`Placed “${escapeHtml(c.name)}” at ${fmt(at)}, but it clips at ${signed(palette.boost)} dB of boost. Remove it (Del), turn the boost down or press fit, and place it again.`, true);
+    else say(`Placed “${escapeHtml(c.name)}” at ${fmt(at)}.`);
+  } catch (_) { say("Could not cut that part of the sound.", true); }
+}
+
+// Spectrogram: drag to pick (or, with In and Out set, to slide the pick), drag the pick's
+// edges to resize it, click to set where a preview starts, scroll to zoom, pan like the timeline.
+let specDrag = null;   // {mode: "new" | "move" | "in" | "out" | "pan", ...}
+const specTime = (clientX) => {
+  const r = spectro.getBoundingClientRect(), [v0, v1] = palette.view;
+  return (v0 + Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * (v1 - v0)) * palette.buffer.duration;
+};
+function specHit(px) {
+  const sel = palette.sel;
+  if (!sel) return null;
+  const w = spectro.clientWidth, a = specX(sel.from, w), b = specX(sel.to, w);
+  if (px < a - 4 || px > b + 4) return null;
+  const zone = Math.max(3, Math.min(7, (b - a) / 3));
+  if (px <= a + zone) return "in";
+  if (px >= b - zone) return "out";
+  return "move";
+}
+spectro.addEventListener("pointerdown", (e) => {
+  if (!palette.spec) { if (e.button === 0 && !palette.progress) openDialog("palette"); return; }
+  if (e.button === 1 || (e.button === 0 && e.altKey)) {
+    e.preventDefault();
+    specDrag = { mode: "pan", x: e.clientX, view: palette.view };
+    spectro.setPointerCapture(e.pointerId);
+    spectro.style.cursor = "grabbing";
+    return;
+  }
+  if (e.button !== 0) return;
+  const t = specTime(e.clientX), hit = specHit(e.clientX - spectro.getBoundingClientRect().left);
+  if (hit === "move") specDrag = { mode: "move", grab: t - palette.sel.from };
+  else if (hit) {
+    specDrag = { mode: hit, from0: palette.sel.from, to0: palette.sel.to };
+    if (markDone()) Object.assign(specDrag, { in0: frameOfMs(state.mark.in_ms), out0: frameOfMs(state.mark.out_ms) });
+  }
+  else if (markDone() && palette.sel) {
+    // The pick keeps its length: it jumps to the pointer and follows it.
+    specDrag = { mode: "move", grab: (palette.sel.to - palette.sel.from) / 2 };
+    moveSelTo(t - specDrag.grab);
+    specDrag.moved = true;
+  } else specDrag = { mode: "new", anchor: t };
+  specDrag.x0 = e.clientX;
+  spectro.setPointerCapture(e.pointerId);
+  if (palette.preview && !palette.preview.withVideo) stopPreview();
+  renderPaletteBar(); drawSpectro();
+});
+spectro.addEventListener("pointermove", (e) => {
+  if (!palette.spec) return;
+  if (!specDrag) {
+    const r = spectro.getBoundingClientRect(), hit = specHit(e.clientX - r.left);
+    // Over the used-parts strip, the tooltip says how often the part under the pointer was used.
+    let tip = "";
+    if (e.clientY - r.top < USED_STRIP + 2 && usedParts().length) {
+      const t = specTime(e.clientX), u = usedIn(t, t + 1e-6);
+      if (u.count) tip = `Used ${u.count}×${u.onTimeline ? `, ${u.onTimeline} on this video's timeline now` : " before"}`;
+    }
+    spectro.title = tip;
+    spectro.style.cursor = hit === "in" || hit === "out" ? "ew-resize" : hit === "move" || markDone() ? "grab" : "crosshair";
+    return;
+  }
+  if (specDrag.mode === "pan") {
+    const [v0, v1] = specDrag.view, span = v1 - v0, start = v0 - ((e.clientX - specDrag.x) / spectro.getBoundingClientRect().width) * span;
+    const s = Math.min(1 - span, Math.max(0, start));
+    palette.view = [s, s + span];
+    drawSpectro();
+    return;
+  }
+  if (!specDrag.moved && Math.abs(e.clientX - specDrag.x0) < 3) return;
+  specDrag.moved = true;
+  const t = specTime(e.clientX), sel = palette.sel, dur = palette.buffer.duration;
+  if (specDrag.mode === "new") palette.sel = { from: Math.min(specDrag.anchor, t), to: Math.max(specDrag.anchor, t) };
+  else if (specDrag.mode === "move") moveSelTo(t - specDrag.grab);
+  // With In and Out set, an edge moves in whole frames and takes that end of the range with it.
+  else if (specDrag.in0 !== undefined && markDone()) {
+    if (specDrag.mode === "in") setMarkEdge("in", specDrag.in0 + Math.round((t - specDrag.from0) * state.fps));
+    else setMarkEdge("out", specDrag.out0 + Math.round((t - specDrag.to0) * state.fps));
+    return;   // setMarkEdge redrew everything
+  }
+  else if (specDrag.mode === "in") sel.from = Math.max(0, Math.min(sel.to - MIN_PICK_S, t));
+  else sel.to = Math.min(dur, Math.max(sel.from + MIN_PICK_S, t));
+  renderPaletteBar(); drawSpectro();
+});
+const endSpecDrag = () => {
+  if (!specDrag) return;
+  if (specDrag.mode === "new" && !specDrag.moved) { palette.sel = null; palette.cursor = specDrag.anchor; }
+  if (specDrag.mode === "new" && palette.sel && palette.sel.to - palette.sel.from < MIN_PICK_S) palette.sel = null;
+  if (specDrag.mode === "pan") spectro.style.cursor = "";
+  specDrag = null;
+  renderPaletteBar(); drawSpectro();
+};
+spectro.addEventListener("pointerup", endSpecDrag);
+spectro.addEventListener("pointercancel", endSpecDrag);
+spectro.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });
+spectro.addEventListener("wheel", (e) => {
+  if (!palette.spec) return;
+  e.preventDefault();
+  const [v0, v1] = palette.view, span = v1 - v0, r = spectro.getBoundingClientRect();
+  const side = e.shiftKey ? (e.deltaX || e.deltaY) : (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0);
+  let start, next = span;
+  if (side) start = v0 + Math.sign(side) * Math.min(Math.abs(side) / r.width, 0.25) * span;
+  else {
+    const at = v0 + ((e.clientX - r.left) / r.width) * span;
+    next = Math.min(1, Math.max(0.05 / palette.buffer.duration, span * (e.deltaY > 0 ? 1.25 : 0.8)));
+    start = at - ((at - v0) / span) * next;
+  }
+  start = Math.min(1 - next, Math.max(0, start));
+  palette.view = [start, start + next];
+  drawSpectro();
+}, { passive: false });
+
+$("paletteToggle").onclick = () => showPalette($("palette").hidden);
+$("paletteClose").onclick = () => showPalette(false);
+$("paletteLoad").onclick = () => openDialog("palette");
+$("paletteInput").onchange = (e) => { const files = [...e.target.files]; e.target.value = ""; if (files.length) loadPaletteSounds(files); };
+$("palettePreview").onclick = togglePreview;
+$("palettePlace").onclick = placeFromPalette;
+$("paletteForget").onclick = forgetUsed;
+$("paletteBoost").oninput = (e) => setBoost(Number(e.target.value));
+$("paletteBoostReset").onclick = () => setBoost(0);
+// Fit: the most boost (in the slider's half-dB steps) that keeps the pick's peak at -0.1 dB or below.
+$("paletteBoostFit").onclick = () => { const peak = pickPeak(); if (peak > 0) setBoost(Math.floor((-20 * Math.log10(peak) - 0.1) * 2) / 2); };
+window.addEventListener("resize", drawSpectro);
+if (paletteSaved.open) showPalette(true);
+
+// ------------------------------------------------------------------ file dialogs
+// In Chrome and Edge each open and save dialog starts in the folder it was last used in, apart
+// from the others: each has its own id (the browser remembers a folder per id), and the last
+// file picked or saved through it is kept in this browser's storage to start from. Elsewhere
+// the plain file inputs and downloads are used.
+
+const AUDIO_TYPES = { "audio/*": [".wav", ".flac", ".mp3", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".aif", ".aiff"] };
+const ZIP_TYPES = { "application/zip": [".zip"] };
+const DIALOGS = {
+  video: { description: "Video", accept: { "video/*": [".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"] }, input: "videoInput", take: takeFiles },
+  load: { description: "FoleyRec session, export or cue file", accept: { ...ZIP_TYPES, "application/json": [".json"] }, input: "fileInput", take: takeFiles },
+  sounds: { description: "Sound files", accept: AUDIO_TYPES, input: "soundInput", take: takeFiles, multiple: true },
+  palette: { description: "Sound files", accept: AUDIO_TYPES, input: "paletteInput", take: loadPaletteSounds, multiple: true },
+  session: { description: "FoleyRec session", accept: ZIP_TYPES },
+  cues: { description: "FoleyRec cue file", accept: { "application/json": [".json"] } },
+  blender: { description: "FoleyRec export for Blender", accept: ZIP_TYPES },
+};
+const canPick = typeof window.showOpenFilePicker === "function" && typeof window.showSaveFilePicker === "function";
+const dialogStart = new Map();   // kind -> handle of the file last picked or saved with that dialog
+if (canPick) {
+  for (const kind of Object.keys(DIALOGS)) {
+    audioStore.get("dialog:" + kind).then((h) => { if (h && !dialogStart.has(kind)) dialogStart.set(kind, h); });
+  }
+}
+function rememberDialog(kind, handle) {
+  dialogStart.set(kind, handle);
+  audioStore.put("dialog:" + kind, handle);
+}
+/** Shows the browser's dialog `show` for `kind`, starting where it was last used. */
+async function showDialog(show, kind, extra) {
+  const d = DIALOGS[kind], start = dialogStart.get(kind);
+  const opts = Object.assign({ id: "foleyrec-" + kind, types: [{ description: d.description, accept: d.accept }] }, extra);
+  try { return await show(start ? Object.assign({ startIn: start }, opts) : opts); }
+  catch (e) {
+    // A remembered file that has gone can be refused as a starting point: then just by id.
+    if (e.name === "AbortError" || !start) throw e;
+    dialogStart.delete(kind);
+    return show(opts);
+  }
+}
+/** Lets the user pick files for `kind` and hands them on. */
+async function openDialog(kind) {
+  const d = DIALOGS[kind];
+  if (canPick) {
+    try {
+      const handles = await showDialog((o) => window.showOpenFilePicker(o), kind, { multiple: !!d.multiple });
+      if (!handles.length) return;
+      rememberDialog(kind, handles[0]);
+      d.take(await Promise.all(handles.map((h) => h.getFile())));
+      return;
+    } catch (e) {
+      if (e.name === "AbortError") return;   // cancelled
+      console.warn("FoleyRec: file dialog failed, using the plain one", e);
+    }
+  }
+  $(d.input).click();
+}
+/** Saves what `make()` builds (a Blob) as `name` through the dialog for `kind`; false if cancelled or failed. */
+async function saveDialog(kind, name, make) {
+  if (canPick) {
+    let handle = null;
+    try { handle = await showDialog((o) => window.showSaveFilePicker(o), kind, { suggestedName: name }); }
+    catch (e) {
+      if (e.name === "AbortError") return false;   // cancelled
+      console.warn("FoleyRec: save dialog failed, downloading instead", e);
+    }
+    if (handle) {
+      try {
+        const blob = await make(), out = await handle.createWritable();
+        try { await out.write(blob); await out.close(); } catch (e) { await out.abort().catch(() => {}); throw e; }
+      } catch (e) {
+        say(`Could not save “${escapeHtml(handle.name)}”: ${escapeHtml(e.message || e.name || "unknown error")}`, true);
+        return false;
+      }
+      rememberDialog(kind, handle);
+      return true;
+    }
+  }
+  download(await make(), name);
+  return true;
+}
+
+// ------------------------------------------------------------------ new session
+// Back to an empty editor: no video, cues, sounds or palette sound. This video's draft goes
+// too, so opening it again starts clean. Recent sounds and settings stay.
+
+async function newSession() {
+  const work = state.file && (state.clips.length || state.groups.some((g) => g.cues.length));
+  if (state.file || palette.fileName || pendingSession) {
+    const ask = work && state.dirty
+      ? "Start a new, empty session? The cues and sounds here have changes that are not saved in a session file, and they will be gone."
+      : "Start a new, empty session?";
+    if (!confirm(ask)) return;
+  }
+  stopPreview();
+  stopClips();
+  video.pause();
+  const gone = [audioStore.del("palette:source"), ...shelf.list.map((e) => audioStore.del("palette:" + e.key))];
+  if (state.file) {
+    try { localStorage.removeItem(draftKey()); } catch (_) {}
+    for (const c of state.clips) gone.push(audioStore.del(c.id));
+  }
+  try { localStorage.removeItem(PALETTE_KEY); } catch (_) {}
+  await Promise.all(gone);
+  state.dirty = false;   // no "leave the page?" question
+  location.reload();
+}
+$("newSession").onclick = newSession;
+
 // ------------------------------------------------------------------ input
 
 /** Routes any file the user gives us - picked or dropped - to the right place. */
@@ -983,7 +2681,12 @@ async function takeFiles(files) {
     const name = file.name.toLowerCase();
     try {
       if (name.endsWith(".zip")) {
-        if (!state.file) { say("Open the video first, then load the export.", true); continue; }
+        if (!state.file) {
+          // A session can be opened first: it waits for its video. An export needs the video already.
+          const opened = await readFoleyZip(file);
+          if (opened.session) await openSession(opened); else say("Open the video first, then load the export.", true);
+          continue;
+        }
         await loadProjectZip(file);
       } else if (name.endsWith(".json")) {
         if (!state.file) { say("Open the video first, then load the cue file.", true); continue; }
@@ -1005,13 +2708,14 @@ async function takeFiles(files) {
   if (sounds.length) await addSounds(sounds);
 }
 
-$("openVideo").onclick = () => $("videoInput").click();
-$("openFile").onclick = () => $("fileInput").click();
-$("addSound").onclick = $("addSound2").onclick = () => $("soundInput").click();
+$("openVideo").onclick = () => openDialog("video");
+$("openFile").onclick = () => openDialog("load");
+$("addSound").onclick = $("addSound2").onclick = () => openDialog("sounds");
 for (const id of ["videoInput", "fileInput", "soundInput"]) {
   $(id).onchange = (e) => { const files = [...e.target.files]; e.target.value = ""; takeFiles(files); };
 }
 $("save").onclick = saveCues;
+$("saveSession").onclick = saveSession;
 $("saveProject").onclick = saveProject;
 $("addGroup").onclick = () => addGroup();
 $("addCue").onclick = addCueHere;
@@ -1037,7 +2741,12 @@ window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => {
   e.preventDefault();
   dragDepth = 0; document.body.classList.remove("dragging");
-  if (e.dataTransfer && e.dataTransfer.files.length) takeFiles([...e.dataTransfer.files]);
+  if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+  const files = [...e.dataTransfer.files];
+  // Sounds dropped on the palette go into the palette, not onto the timeline.
+  const sounds = files.filter((f) => f.type.startsWith("audio/") || AUDIO_EXT.test(f.name));
+  if (sounds.length && e.target.closest && e.target.closest("#palette")) loadPaletteSounds(sounds);
+  else takeFiles(files);
 });
 
 $("groups").addEventListener("click", (e) => {
@@ -1054,6 +2763,17 @@ $("groups").addEventListener("click", (e) => {
         state.active = g.id; state.selected = null; render();
         if (act.dataset.act === "name") document.querySelector(`[data-group="${g.id}"] [data-act=name]`).focus();
       }
+      break;
+    case "mix":
+      g.mixdown = !g.mixdown;
+      changed();
+      e.stopPropagation();
+      break;
+    case "gmute":
+      g.muted = !g.muted;
+      changed();
+      scheduleClips();
+      e.stopPropagation();
       break;
     case "delgroup": {
       const sounds = state.clips.filter((c) => c.group === g.id).length;
@@ -1095,23 +2815,50 @@ $("clips").addEventListener("click", (e) => {
   if (!card) return;
   const c = clip(card.dataset.clip);
   const what = act ? act.dataset.act : "";
-  const select = () => { state.selectedClip = c.id; state.selected = null; };
-  const moved = () => { select(); video.pause(); seekMs(c.start_ms); changed(); };
+  // Ctrl+click on a card (not on one of its controls) adds it to the selection or takes it out.
+  if ((e.ctrlKey || e.metaKey) && !act) { toggleClip(c); render(); return; }
+  const select = () => { selectClips([c]); state.selected = null; };
+  const only = () => state.selectedClip === c.id && selectedClips().length === 1;
+  const moved = () => { select(); changed(); };   // the video stays on its frame
   switch (what) {
     case "go": select(); video.pause(); seekMs(c.start_ms); render(); break;
     case "earlier": moveClipTo(c, frameOfMs(c.start_ms) - 1); moved(); break;
     case "later": moveClipTo(c, frameOfMs(c.start_ms) + 1); moved(); break;
     case "here": moveClipTo(c, frameOf(video.currentTime)); select(); changed(); break;
     case "mute": c.muted = !c.muted; changed(); scheduleClips(); break;
+    case "resetgain": c.gain_db = 0; select(); changed(); updateGain(c); break;
+    case "resetpitch": c.pitch_st = 0; select(); changed(); scheduleClips(); break;
+    case "untrim": {
+      // Back to the whole file, with the audio where it was (so the start moves back by the head trimmed).
+      const head = c.trim_in_ms / rateOf(c);
+      c.start_ms = msOfFrame(Math.round(Math.max(0, c.start_ms - head) * state.fps / 1000));
+      setTrim(c, 0, 0);
+      // Fades Auto fade put on the cut go with it; fades set by hand stay.
+      for (const k of ["fade_in_ms", "fade_out_ms"]) if (c[k] === autoFade.ms) c[k] = 0;
+      select(); changed(); scheduleClips(); break;
+    }
+    case "nofade": c.fade_in_ms = c.fade_out_ms = 0; select(); changed(); scheduleClips(); break;
     case "remove": removeClip(c); break;
-    case "name": case "frame": case "group": if (state.selectedClip !== c.id) { select(); draw(); card.classList.add("selected"); } break;
-    default: if (state.selectedClip !== c.id) { select(); render(); }
+    case "name": case "frame": case "group": case "gain": case "pitch": case "fadein": case "fadeout":
+      // Not rebuilt here (the field being used would lose focus): just mark the card.
+      if (!only()) { select(); draw(); document.querySelectorAll("#clips .clip.selected").forEach((el) => el.classList.remove("selected")); card.classList.add("selected"); }
+      break;
+    default: if (!only()) { select(); render(); }
   }
 });
+// Dragging a slider must not rebuild the list either: update its readout, the sound and the timeline.
 $("clips").addEventListener("input", (e) => {
   const card = e.target.closest("[data-clip]");
-  if (!card || e.target.dataset.act !== "name") return;
-  clip(card.dataset.clip).name = e.target.value;
+  if (!card) return;
+  const c = clip(card.dataset.clip), act = e.target.dataset.act;
+  if (act === "name") c.name = e.target.value;
+  else if (act === "gain" || act === "pitch") {
+    const readout = card.querySelector(`[data-act=reset${act}]`);
+    if (act === "gain") { c.gain_db = clampTo(GAIN_DB, Number(e.target.value)); readout.textContent = gainText(c); updateGain(c); }
+    else { c.pitch_st = clampTo(PITCH_ST, Number(e.target.value)); readout.textContent = pitchText(c); scheduleClips(); }
+    readout.classList.toggle("changed", (act === "gain" ? c.gain_db : c.pitch_st) !== 0);
+    card.querySelector("[data-role=len]").textContent = `${(playedMs(c) / 1000).toFixed(1)} s`;
+  } else return;
   storeDraft();
   draw();
 });
@@ -1121,30 +2868,92 @@ $("clips").addEventListener("change", (e) => {
   const c = clip(card.dataset.clip), act = e.target.dataset.act;
   if (act === "frame") {
     const typed = Math.round(Number(e.target.value));
-    if (Number.isFinite(typed)) { moveClipTo(c, typed - state.frameBase); video.pause(); seekMs(c.start_ms); }
+    if (Number.isFinite(typed)) moveClipTo(c, typed - state.frameBase);
     changed();
+  } else if (act === "fadein" || act === "fadeout") {
+    c[act === "fadein" ? "fade_in_ms" : "fade_out_ms"] = cleanFade(e.target.value);
+    changed();
+    scheduleClips();   // heard at once
   } else if (act === "group") {
-    c.group = e.target.value;
+    // "New group of its own": a group named after the sound.
+    c.group = e.target.value === NEW_GROUP ? addGroup(c.name.trim() || undefined).id : e.target.value;
     changed();
   }
 });
 
-// Timeline: drag a sound to move it, click a flag to select it, click or drag elsewhere to scrub, scroll to zoom.
+// Timeline: drag a sound to move it, click a flag to select it, click or drag elsewhere to scrub, scroll to zoom,
+// middle-drag (or Alt+drag) or Shift+scroll to pan.
 function timeAt(clientX) {
   const r = timeline.getBoundingClientRect(), [v0, v1] = state.view;
   return (v0 + (Math.min(1, Math.max(0, (clientX - r.left) / r.width))) * (v1 - v0)) * duration();
 }
-let dragging = null;   // {c, grab: seconds between the pointer and the sound's start, moved}
+let dragging = null;   // {c, mode: "move" | "in" | "out", grab: seconds from the pointer to the start, from: clip at the start, moved}
+/** The sound under a point on the timeline and which part of it: its start edge, end edge or body. */
+function clipAt(px, py) {
+  // Later-drawn blocks are on top.
+  for (let i = clipBoxes.length - 1; i >= 0; i--) {
+    const b = clipBoxes[i];
+    if (py < b.y0 || py > b.y1 || px < b.x0 - 3 || px > b.x1 + 3) continue;
+    const zone = Math.min(7, (b.x1 - b.x0) / 3);
+    if (px <= b.x0 + zone) return { c: b.c, mode: "in" };
+    if (px >= b.x1 - zone) return { c: b.c, mode: "out" };
+    return { c: b.c, mode: "move" };
+  }
+  return null;
+}
+let panning = null;    // {x: clientX at the start, view: state.view at the start}
+// Slide the view by a fraction of the whole video, keeping it inside the video.
+function panTo(start, span) {
+  start = Math.min(1 - span, Math.max(0, start));
+  state.view = [start, start + span];
+  draw();
+}
 timeline.addEventListener("pointerdown", (e) => {
   if (!state.file) return;
+  if (e.button === 1 || (e.button === 0 && e.altKey)) {
+    e.preventDefault();   // no browser autoscroll on middle click
+    panning = { x: e.clientX, view: state.view };
+    timeline.setPointerCapture(e.pointerId);
+    timeline.style.cursor = "grabbing";
+    return;
+  }
+  if (e.button !== 0) return;
   const r = timeline.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
   video.pause();
-  const box = clipBoxes.find((b) => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);
-  if (box) {
-    dragging = { c: box.c, grab: timeAt(e.clientX) - box.c.start_ms / 1000, moved: false };
-    state.selectedClip = box.c.id; state.selected = null;
+  if (e.shiftKey) {
+    // Shift+drag marks an In / Out range on frame boundaries (a plain Shift+click leaves it alone).
+    rangeDrag = { anchor: Math.round(timeAt(e.clientX) * state.fps) };
+    timeline.setPointerCapture(e.pointerId);
+    return;
+  }
+  const edge = markEdgeAt(px);
+  if (edge) {
+    // An In or Out bracket: drag it to grow or shrink the range on that side.
+    markDrag = edge;
+    timeline.setPointerCapture(e.pointerId);
+    return;
+  }
+  const hit = clipAt(px, py);
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (hit && ctrl) { toggleClip(hit.c); render(); return; }
+  if (hit) {
+    const c = hit.c;
+    // Grabbing the body of one of several selected sounds moves them all.
+    const group = hit.mode === "move" && isSelected(c) && selectedClips().length > 1 ? selectedClips() : null;
+    dragging = { c, mode: hit.mode, grab: timeAt(e.clientX) - c.start_ms / 1000, moved: false,
+      from: { start_ms: c.start_ms, trim_in_ms: c.trim_in_ms, trim_out_ms: c.trim_out_ms },
+      group: group && group.map((x) => ({ c: x, frame: frameOfMs(x.start_ms) })) };
+    if (group) state.selectedClip = c.id;
+    else selectClips([c]);
+    state.selected = null;
     timeline.setPointerCapture(e.pointerId);
     render();
+    return;
+  }
+  if (ctrl) {
+    // Ctrl+drag on empty timeline: a box that adds every sound it touches to the selection.
+    boxSelect = { x0: px, y0: py, x1: px, y1: py, base: selectedClips() };
+    timeline.setPointerCapture(e.pointerId);
     return;
   }
   const [v0, v1] = state.view, dur = duration();
@@ -1159,47 +2968,122 @@ timeline.addEventListener("pointerdown", (e) => {
   seekFrame(frameOf(timeAt(e.clientX)));
 });
 timeline.addEventListener("pointermove", (e) => {
-  if (!timeline.hasPointerCapture(e.pointerId)) return;
-  if (dragging) {
-    const before = dragging.c.start_ms;
-    moveClipTo(dragging.c, frameOf(Math.max(0, timeAt(e.clientX) - dragging.grab) + 0.5 / state.fps));
-    if (dragging.c.start_ms !== before) {
+  if (!timeline.hasPointerCapture(e.pointerId)) {
+    // Hovering: show where an edge can be grabbed to trim.
+    const r = timeline.getBoundingClientRect(), px = e.clientX - r.left;
+    const hit = state.file && (markEdgeAt(px) ? { mode: "edge" } : clipAt(px, e.clientY - r.top));
+    timeline.style.cursor = hit && hit.mode !== "move" ? "ew-resize" : "";
+    return;
+  }
+  if (panning) {
+    const [v0, v1] = panning.view, span = v1 - v0;
+    panTo(v0 - ((e.clientX - panning.x) / timeline.getBoundingClientRect().width) * span, span);
+  } else if (dragging) {
+    // The video stays on the frame it was on: moving or trimming a sound never moves the playhead.
+    const c = dragging.c, before = [c.start_ms, c.trim_in_ms, c.trim_out_ms].join();
+    const edge = Math.round(timeAt(e.clientX) * state.fps);   // nearest frame boundary to the pointer
+    if (dragging.mode === "in") trimStartTo(c, dragging.from, edge);
+    else if (dragging.mode === "out") trimEndTo(c, edge);
+    else if (dragging.group) {
+      // All selected sounds shift by the same number of frames, none past either end of the video.
+      const want = frameOf(Math.max(0, timeAt(e.clientX) - dragging.grab) + 0.5 / state.fps) - frameOfMs(dragging.from.start_ms);
+      const frames = dragging.group.map((g) => g.frame);
+      const shift = Math.max(-Math.min(...frames), Math.min(lastFrame() - Math.max(...frames), want));
+      for (const g of dragging.group) g.c.start_ms = msOfFrame(g.frame + shift);
+    }
+    else moveClipTo(c, frameOf(Math.max(0, timeAt(e.clientX) - dragging.grab) + 0.5 / state.fps));
+    if (dragging.mode !== "move") fadeEdge(c, dragging.mode);
+    if ([c.start_ms, c.trim_in_ms, c.trim_out_ms].join() !== before) {
       dragging.moved = true;
-      seekMs(dragging.c.start_ms);   // show the frame the sound now starts on
       draw();
     }
+  } else if (boxSelect) {
+    const r = timeline.getBoundingClientRect();
+    Object.assign(boxSelect, { x1: e.clientX - r.left, y1: e.clientY - r.top });
+    const [xa, xb] = [boxSelect.x0, boxSelect.x1].sort((a, b) => a - b), [ya, yb] = [boxSelect.y0, boxSelect.y1].sort((a, b) => a - b);
+    const inBox = clipBoxes.filter((b) => b.x1 >= xa && b.x0 <= xb && b.y1 >= ya && b.y0 <= yb).map((b) => b.c);
+    selectClips([...new Set([...boxSelect.base, ...inBox])]);
+    draw();   // the Sounds list catches up when the box is let go
+  } else if (markDrag) {
+    setMarkEdge(markDrag, Math.round(timeAt(e.clientX) * state.fps));
+  } else if (rangeDrag) {
+    const f = Math.min(lastFrame() + 1, Math.round(timeAt(e.clientX) * state.fps)), a = rangeDrag.anchor;
+    if (f !== a) { state.mark = { in_ms: msOfFrame(Math.min(a, f)), out_ms: msOfFrame(Math.max(a, f)) }; markChanged(); }
   } else {
-    seekFrame(frameOf(timeAt(e.clientX)));
+    scrubFrame(frameOf(timeAt(e.clientX)));
   }
 });
-const endDrag = () => { if (dragging) { const moved = dragging.moved; dragging = null; if (moved) changed(); } };
+let rangeDrag = null;  // {anchor: frame boundary where a Shift+drag began}
+let markDrag = null;   // "in" | "out": the bracket being dragged
+/** The In or Out bracket within a few pixels of `px` on the timeline (the nearer one), or null. */
+function markEdgeAt(px) {
+  const m = state.mark, dur = duration();
+  if (!m || !dur) return null;
+  const [v0, v1] = state.view, w = timeline.clientWidth, x = (ms) => ((ms / 1000 / dur - v0) / (v1 - v0)) * w;
+  const d = (ms) => (ms == null ? Infinity : Math.abs(x(ms) - px));
+  const din = d(m.in_ms), dout = d(m.out_ms);
+  if (Math.min(din, dout) > 5) return null;
+  return din <= dout ? "in" : "out";
+}
+const endDrag = () => {
+  rangeDrag = null; markDrag = null;
+  if (panning) { panning = null; timeline.style.cursor = ""; }
+  if (boxSelect) { boxSelect = null; render(); }
+  if (dragging) {
+    const { moved, group, c } = dragging;
+    dragging = null;
+    if (moved) changed();
+    else if (group) { selectClips([c]); render(); }   // a click (no drag) on one of several selects just that one
+  }
+};
+let boxSelect = null;  // {x0, y0, x1, y1 (px in the timeline), base: sounds selected before the box}
 timeline.addEventListener("pointerup", endDrag);
 timeline.addEventListener("pointercancel", endDrag);
 timeline.addEventListener("wheel", (e) => {
   if (!state.file) return;
   e.preventDefault();
   const [v0, v1] = state.view, span = v1 - v0, r = timeline.getBoundingClientRect();
+  // Shift+scroll, or a sideways trackpad swipe, pans instead of zooming.
+  const side = e.shiftKey ? (e.deltaX || e.deltaY) : (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0);
+  if (side) { panTo(v0 + Math.sign(side) * Math.min(Math.abs(side) / r.width, 0.25) * span, span); return; }
   const at = v0 + ((e.clientX - r.left) / r.width) * span;
   const next = Math.min(1, Math.max(0.5 / Math.max(1, duration()), span * (e.deltaY > 0 ? 1.25 : 0.8)));
   const start = Math.min(1 - next, Math.max(0, at - ((at - v0) / span) * next));
   state.view = [start, start + next];
   draw();
 }, { passive: false });
+timeline.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });   // Windows autoscroll
 timeline.addEventListener("dblclick", () => { state.view = [0, 1]; draw(); });
 
 window.addEventListener("keydown", (e) => {
+  if (state.file && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") { e.preventDefault(); saveSession(); return; }
+  if (state.file && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && !editingText() && state.clips.length) {
+    e.preventDefault(); selectClips(state.clips); render(); return;   // every sound
+  }
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+    const entry = shelf.list[Number(e.code.slice(5)) - 1];
+    if (entry) { e.preventDefault(); showPaletteSound(entry); }
+    return;
+  }
   if (!state.file || e.ctrlKey || e.metaKey || e.altKey) return;
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.type !== "color";
   if (typing) { if (e.key === "Enter" || e.key === "Escape") document.activeElement.blur(); return; }
-  const k = e.key;
-  if (k === " ") togglePlay();
+  const k = e.key, digit = /^Digit[1-9]$/.test(e.code) ? Number(e.code.slice(5)) : 0;
+  if (e.shiftKey && digit) { if (recent.list[digit - 1]) { video.pause(); placeRecent(recent.list[digit - 1]); } }
+  else if (k === " ") togglePlay();
   else if (k === "ArrowLeft") e.shiftKey ? stepMsBy(-1000) : stepFrames(-1);
   else if (k === "ArrowRight") e.shiftKey ? stepMsBy(1000) : stepFrames(1);
   else if (k === "m" || k === "M") addCueHere();
-  else if (k === "a" || k === "A") $("soundInput").click();
+  else if (k === "a" || k === "A") openDialog("sounds");
+  else if (k === "i" || k === "I") setMark("in", nowMs());
+  else if (k === "o" || k === "O") setMark("out", msOfFrame(frameOf(video.currentTime) + 1));
+  else if (k === "p" || k === "P") togglePreview();
+  else if (k === "Enter" && !$("palette").hidden && document.activeElement.tagName !== "BUTTON") placeFromPalette();
+  else if (k === "Escape" && (state.mark || palette.preview)) { stopPreview(); clearMark(); }
+  else if (k === "Escape" && state.selectedClip) { selectClips([]); render(); }
   else if (k === "[") jumpCue(-1);
   else if (k === "]") jumpCue(1);
-  else if (k === "Delete" && state.selectedClip && clip(state.selectedClip)) removeClip(clip(state.selectedClip));
+  else if (k === "Delete" && selectedClips().length) removeClips(selectedClips());
   else if (k === "Delete" && state.selected) removeCue(group(state.selected.group), state.selected.index);
   else if (/^[1-9]$/.test(k) && state.groups[Number(k) - 1]) { state.active = state.groups[Number(k) - 1].id; state.selected = null; render(); }
   else return;

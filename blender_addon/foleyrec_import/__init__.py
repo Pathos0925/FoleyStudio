@@ -22,14 +22,17 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
 
+from . import sound_scrub
+
 # Lets the folder also be installed as a legacy add-on; ignored when blender_manifest.toml is used.
 bl_info = {
-    "name": "FoleyRec Import",
+    "name": "FoleyRec",
     "author": "FoleyRec",
-    "version": (1, 5, 0),
+    "version": (1, 7, 0),
     "blender": (4, 2, 0),
     "location": "File > Import > FoleyRec, and 3D Viewport > Sidebar > FoleyRec",
-    "description": "Put sounds recorded with the FoleyRec phone app on speakers at the right frame",
+    "description": "Put FoleyRec sounds on speakers at the right frame; Sound Scrub scrub copies; "
+                   "live link with FoleyStudio",
     "category": "Import-Export",
 }
 
@@ -45,6 +48,8 @@ PROP_PROJECT = "foleyrec_project"
 PROP_TAKE = "foleyrec_take"
 # On a speaker: the event group its take belongs to. On an empty: the group it stands for.
 PROP_GROUP = "foleyrec_group"
+# On a speaker playing a group mix: the ids of the takes mixed into it, comma-separated.
+PROP_MIXED = "foleyrec_mixed"
 
 
 class FoleyRecError(Exception):
@@ -163,6 +168,28 @@ def frame_for(ms, fps, frame_zero):
     if abs(exact - nearest) <= fps / 1000.0 + 1e-9:
         exact = float(nearest)
     return frame_zero + exact
+
+
+def _factor(take, key, low, high):
+    """A take's ``volume`` or ``pitch`` factor clamped to [low, high], or None if it has none."""
+    value = take.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return min(high, max(low, float(value)))
+
+
+def take_volume(take, most=100.0):
+    """Gain set in the PC editor (1 = as recorded), or None. Speakers stop at 1, strips at 100."""
+    return _factor(take, "volume", 0.0, most)
+
+
+def take_pitch(take):
+    """Playback-rate factor set in the PC editor (1 = as recorded, 2 = an octave up and half as long)."""
+    return _factor(take, "pitch", 0.1, 10.0)
+
+
+def louder_than_speakers_allow(manifest):
+    return sum(1 for take in manifest["takes"] if (take_volume(take) or 0.0) > 1.0 + 1e-6)
 
 
 # --------------------------------------------------------------------------- speakers
@@ -298,8 +325,89 @@ def _new_speaker(context, location):
     return context.view_layer.objects.active
 
 
+def _same_file(a, b):
+    """True if the two paths hold the same bytes."""
+    import filecmp
+    try:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b)) or filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
+
+
+def _rebuild_speaker(context, obj, location):
+    """A new speaker object (with its own sound strip) in place of `obj`, keeping its data, name,
+    collections, parent, place, marks and animation. Blender plays a speaker's sound as it was
+    when its sound strip was made: after the sound changes, the old object stays silent."""
+    # Everything kept is taken first: the old object goes before the new one is made, so the view
+    # layer is rebuilt by the operator and never lists the removed object.
+    keep = {
+        "name": obj.name, "data": obj.data, "collections": list(obj.users_collection),
+        "props": {key: obj[key] for key in obj.keys()}, "parent": obj.parent, "parent_type": obj.parent_type,
+        "parent_bone": obj.parent_bone, "parent_inverse": obj.matrix_parent_inverse.copy(),
+        "basis": obj.matrix_basis.copy(), "color": tuple(obj.color),
+        "action": obj.animation_data.action if obj.animation_data else None,
+    }
+    bpy.data.objects.remove(obj)
+    new = _new_speaker(context, location)
+    for other in list(new.users_collection):
+        other.objects.unlink(new)
+    for c in keep["collections"]:
+        c.objects.link(new)
+    spare = new.data
+    new.data = keep["data"]
+    if spare is not None and spare.users == 0:
+        bpy.data.speakers.remove(spare)
+    for key, value in keep["props"].items():
+        new[key] = value
+    new.parent, new.parent_type = keep["parent"], keep["parent_type"]
+    if keep["parent_type"] == 'BONE':
+        new.parent_bone = keep["parent_bone"]
+    new.matrix_parent_inverse = keep["parent_inverse"]
+    new.matrix_basis = keep["basis"]
+    new.color = keep["color"]
+    if keep["action"] is not None:
+        new.animation_data_create().action = keep["action"]
+    new.name = keep["name"]
+    return new
+
+
+def mixed_ids(take):
+    """The ids of the takes a group mix (from the PC editor) was made of; empty for other takes."""
+    mixed = take.get("mixed")
+    return [str(i) for i in mixed if i] if isinstance(mixed, list) else []
+
+
+def _remove_speaker(obj):
+    data = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if data is not None and data.users == 0:
+        bpy.data.speakers.remove(data)
+
+
+def _superseded_speakers(existing, manifest):
+    """Speakers from an earlier import that this export replaces with something else.
+
+    A group mixed down in the PC editor arrives as one take that lists the takes it was made
+    of: their own speakers go. A group no longer mixed brings its takes back one by one: the
+    speaker of the old mix goes. Either way the group is not heard twice.
+    """
+    incoming = {str(t.get("id", "")) for t in manifest["takes"]}
+    now_mixed = set()
+    for take in manifest["takes"]:
+        now_mixed.update(mixed_ids(take))
+    gone = []
+    for take_id, obj in existing.items():
+        if str(take_id) in incoming:
+            continue
+        was_mix_of = set(filter(None, str(obj.get(PROP_MIXED, "")).split(",")))
+        if str(take_id) in now_mixed or (was_mix_of & incoming):
+            gone.append(take_id)
+    return gone
+
+
 def import_speakers(context, manifest, base_dir, frame_zero, location, replace_existing, pack, group_by_event=True):
-    """Returns ``(created, updated, missing_files)``."""
+    """Returns ``(created, updated, missing_files, removed)``; `removed` counts speakers replaced
+    by a group mix, or by the takes of a group no longer mixed (see _superseded_speakers)."""
     scene = context.scene
     fps = scene_fps(scene)
     project_id = str(manifest.get("id", ""))
@@ -312,6 +420,11 @@ def import_speakers(context, manifest, base_dir, frame_zero, location, replace_e
             if obj.type == 'SPEAKER' and obj.get(PROP_PROJECT) == project_id:
                 existing[obj.get(PROP_TAKE)] = obj
 
+    removed = 0
+    for take_id in _superseded_speakers(existing, manifest):
+        _remove_speaker(existing.pop(take_id))
+        removed += 1
+
     created = updated = missing = 0
     touched = []
     for take in manifest["takes"]:
@@ -322,7 +435,6 @@ def import_speakers(context, manifest, base_dir, frame_zero, location, replace_e
             continue
 
         start = frame_for(take_start_ms(take), fps, frame_zero)
-        end = start + max(1.0, float(take.get("duration_ms", 0)) * fps / 1000.0)
         name = str(take.get("name") or os.path.splitext(parts[-1])[0])
 
         obj = existing.get(take.get("id"))
@@ -348,11 +460,35 @@ def import_speakers(context, manifest, base_dir, frame_zero, location, replace_e
         else:
             updated += 1
 
+        current = obj.data.sound
+        if current is not None and _same_file(bpy.path.abspath(current.filepath, library=current.library), path):
+            sound = current   # the same audio (e.g. the same take, unpacked elsewhere): keep it as it is
+        else:
+            sound = _load_sound(path, pack)
+        if current is not None and current != sound:
+            # A changed file (a re-trimmed sound, a new group mix): a new speaker object, or it
+            # would stay silent.
+            obj.data.sound = sound
+            obj = _rebuild_speaker(context, obj, location)
+            strip = _sound_strip(obj)
         obj.name = name
         obj.data.name = name
-        obj.data.sound = _load_sound(path, pack)
+        obj.data.sound = sound
+        # Volume and pitch come from the PC editor. A phone export has neither, so re-importing
+        # one leaves whatever was set in Blender alone.
+        volume, pitch = take_volume(take, most=1.0), take_pitch(take)
+        if volume is not None:
+            obj.data.volume = volume
+        if pitch is not None:
+            obj.data.pitch = pitch
+        # Pitch is a playback-rate change, so the sound is shorter or longer by the same factor.
+        end = start + max(1.0, float(take.get("duration_ms", 0)) * fps / 1000.0 / obj.data.pitch)
         obj[PROP_PROJECT] = project_id
         obj[PROP_TAKE] = take.get("id", "")
+        if mixed_ids(take):
+            obj[PROP_MIXED] = ",".join(mixed_ids(take))
+        elif PROP_MIXED in obj.keys():
+            del obj[PROP_MIXED]
         if take.get("notes"):
             obj["foleyrec_notes"] = str(take["notes"])
         _set_strip_range(strip, start, end)
@@ -368,7 +504,7 @@ def import_speakers(context, manifest, base_dir, frame_zero, location, replace_e
             obj.select_set(True)
     if touched and touched[-1].name in context.view_layer.objects:
         context.view_layer.objects.active = touched[-1]
-    return created, updated, missing
+    return created, updated, missing, removed
 
 
 # --------------------------------------------------------------------------- sequencer
@@ -377,6 +513,23 @@ def import_speakers(context, manifest, base_dir, frame_zero, location, replace_e
 def _strips_of(editor):
     # Renamed from "sequences" in Blender 5.0.
     return editor.strips if hasattr(editor, "strips") else editor.sequences
+
+
+def _retime(strip, pitch):
+    """Plays a sound strip `pitch` times faster, pitch going up with the speed like tape.
+
+    Sound strips have no pitch setting of their own (Blender 4.2+), so this moves a retiming
+    key. Strips end on whole frames, so the factor is only as exact as a whole-frame length
+    allows; speakers take the pitch exactly.
+    """
+    if not hasattr(strip, "retiming_keys"):
+        return
+    start, end = strip.frame_final_start, strip.frame_final_end
+    strip.pitch_correction = False
+    keys = strip.retiming_keys
+    if len(keys) < 2:
+        keys.add(timeline_frame=end)
+    keys[len(keys) - 1].timeline_frame = start + max(1, int(round((end - start) / pitch)))
 
 
 def import_sequencer(context, manifest, base_dir, frame_zero, replace_existing, pack):
@@ -406,7 +559,8 @@ def import_sequencer(context, manifest, base_dir, frame_zero, replace_existing, 
             continue
 
         start = int(round(frame_for(take_start_ms(take), fps, frame_zero)))
-        length = max(1.0, float(take.get("duration_ms", 0)) * fps / 1000.0)
+        pitch = take_pitch(take) or 1.0
+        length = max(1.0, float(take.get("duration_ms", 0)) * fps / 1000.0 / pitch)
         for lane, lane_end in enumerate(lanes):
             if lane_end <= start:
                 break
@@ -420,6 +574,11 @@ def import_sequencer(context, manifest, base_dir, frame_zero, replace_existing, 
         strip[PROP_PROJECT] = project_id
         strip[PROP_TAKE] = take.get("id", "")
         strip.mute = bool(take.get("muted", False))
+        volume = take_volume(take)
+        if volume is not None:
+            strip.volume = volume
+        if abs(pitch - 1.0) > 1e-6:
+            _retime(strip, pitch)
         if pack and strip.sound.packed_file is None:
             strip.sound.pack()
         if take.get("id") in replaced:
@@ -514,6 +673,7 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
         if self.target == 'SEQUENCER':
             created, updated, missing = import_sequencer(
                 context, manifest, base_dir, self.frame_zero, self.replace_existing, self.pack)
+            removed = 0  # strips of the project are all rebuilt, so mixes need nothing extra
             what = "sequencer strip"
         else:
             if self.location == 'CAMERA' and scene.camera:
@@ -522,7 +682,7 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
                 location = (0.0, 0.0, 0.0)
             else:
                 location = scene.cursor.location.copy()
-            created, updated, missing = import_speakers(
+            created, updated, missing, removed = import_speakers(
                 context, manifest, base_dir, self.frame_zero, location, self.replace_existing, self.pack,
                 self.group_by_event)
             what = "speaker"
@@ -534,9 +694,15 @@ class IMPORT_SCENE_OT_foleyrec(bpy.types.Operator, ImportHelper):
         message = "FoleyRec: %d %s%s added" % (created, what, "" if created == 1 else "s")
         if updated:
             message += ", %d updated" % updated
+        if removed:
+            message += ", %d removed (a group was mixed down, or split up again)" % removed
         notes = []
         if missing:
             notes.append("%d sound file(s) missing" % missing)
+        loud = louder_than_speakers_allow(manifest) if self.target != 'SEQUENCER' else 0
+        if loud:
+            notes.append("%d sound(s) were turned up above 0 dB, but speakers stop at 100%% volume "
+                         "(import as Sequencer Strips to keep the boost)" % loud)
         video_fps = (manifest.get("video") or {}).get("fps")
         if isinstance(video_fps, (int, float)) and abs(video_fps - scene_fps(scene)) > 0.01:
             notes.append("video is %g fps, scene is %g fps (placed by time)" % (video_fps, scene_fps(scene)))
@@ -765,9 +931,12 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.TOPBAR_MT_file_import.append(_menu_import)
+    # Sound Scrub (scrub copies, and the live link with FoleyStudio): its own module, see there.
+    sound_scrub.register()
 
 
 def unregister():
+    sound_scrub.unregister()
     bpy.types.TOPBAR_MT_file_import.remove(_menu_import)
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
