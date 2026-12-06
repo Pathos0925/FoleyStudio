@@ -1,9 +1,11 @@
-//! The timeline: the video's waveform, cues, sounds as blocks on lanes, In / Out, the playhead.
+//! The timeline: the video's waveform, cues, sounds as blocks on rows, In / Out, the playhead.
+//! The rows are made as sounds overlap, or there are as many as chosen with each group on its own
+//! (the Rows menu, `App::rows_menu`).
 //! Click or drag to scrub, drag a sound to move it, drag its edge to trim, Ctrl+click or a
 //! Ctrl+drag box to select several, Shift+drag to mark a range, scroll to zoom, middle-drag,
 //! Alt+drag or Shift+scroll to pan, double-click to see everything.
 
-use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Mesh, PointerButton, Pos2, Rect, Sense, Shape, Stroke};
+use eframe::egui::{self, pos2, vec2, Align, Color32, CursorIcon, Mesh, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke};
 
 use crate::app::App;
 use crate::model::*;
@@ -45,7 +47,148 @@ impl Default for TimelineState {
     }
 }
 
+/// A strip of numbered buttons, one per row, the current one lit. Returns the row clicked, if
+/// it is another one.
+pub fn row_buttons(ui: &mut egui::Ui, rows: usize, current: usize) -> Option<usize> {
+    let current = current.min(rows.saturating_sub(1));
+    let mut chosen = None;
+    egui::Frame::new().fill(theme::RAISED).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(7).inner_margin(2).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().button_padding = vec2(2.0, 1.0);
+        ui.horizontal(|ui| {
+            for row in 0..rows {
+                let on = row == current;
+                let b = egui::Button::new(RichText::new((row + 1).to_string()).size(12.0).color(if on { TEAL } else { theme::DIM }))
+                    .fill(if on { theme::alpha(TEAL, 0.16) } else { Color32::TRANSPARENT })
+                    .stroke(Stroke::NONE)
+                    .corner_radius(5)
+                    .min_size(vec2(20.0, 20.0));
+                if ui.add(b).on_hover_text(format!("Row {}", row + 1)).clicked() && !on {
+                    chosen = Some(row);
+                }
+            }
+        });
+    });
+    chosen
+}
+
 impl App {
+    /// The Rows button (in the bar above the timeline) and its menu: how many rows of sounds
+    /// the timeline has, and which group is on which.
+    pub fn rows_menu(&mut self, ui: &mut egui::Ui) {
+        let rows = self.p.rows;
+        let style = ui.style().clone();
+        let mut job = egui::text::LayoutJob::default();
+        let text = if rows == 0 { "Rows  ".to_string() } else { format!("Rows · {rows}  ") };
+        RichText::new(text).color(if rows > 0 { TEAL } else { theme::DIM }).size(13.0).append_to(&mut job, &style, egui::FontSelection::Default, Align::Center);
+        theme::icon(theme::I_DOWN, 9.0).color(theme::FAINT).append_to(&mut job, &style, egui::FontSelection::Default, Align::Center);
+        let (fill, stroke) = if rows > 0 { (theme::alpha(TEAL, 0.13), theme::alpha(TEAL, 0.6)) } else { (theme::RAISED, theme::BORDER) };
+        let button = egui::Button::new(job).fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(99);
+        let resp = ui.add(button);
+        // Opens upwards, clear of the timeline, and stays open while rows are chosen for one
+        // group after another.
+        egui::Popup::menu(&resp).align(egui::RectAlign::TOP_START).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.rows_panel(ui));
+        resp.on_hover_text("Timeline rows: how many there are, and which group's sounds are on which");
+    }
+
+    fn rows_panel(&mut self, ui: &mut egui::Ui) {
+        let rows = self.p.rows;
+        // Room for a group's name beside its row buttons, however many rows there are.
+        let picker_w = rows as f32 * 22.0 + 4.0;
+        let width = (picker_w + 170.0).max(330.0);
+        ui.set_min_width(width);
+        ui.set_max_width(width);
+        ui.label(theme::caps("Timeline rows"));
+        ui.horizontal(|ui| {
+            let by_hand = theme::segmented(
+                ui,
+                rows > 0,
+                &[
+                    (false, "Automatic", "As many rows as it takes: each sound goes on the first row with room for it"),
+                    (true, "Set by hand", "A number of rows you choose, each group's sounds on the row you give it"),
+                ],
+            );
+            if by_hand != (rows > 0) {
+                // To begin with a row per group, as they are listed.
+                self.p.set_rows(if by_hand { self.p.groups.len().max(1) } else { 0 });
+                self.edited();
+            }
+            if rows > 0 {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.add_space(6.0);
+                let step = |ui: &mut egui::Ui, text: &str, enabled: bool, tip: &str| ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.0)).frame(true).fill(theme::RAISED).stroke(Stroke::new(1.0, theme::BORDER)).min_size(vec2(26.0, 24.0))).on_hover_text(tip).clicked();
+                let mut n = rows;
+                if step(ui, "−", rows > 1, "One row fewer (its groups move up to the last row left)") {
+                    n -= 1;
+                }
+                ui.add_sized([58.0, 24.0], egui::Label::new(theme::mono(plural(rows, "row")).size(12.5).color(theme::TEXT)));
+                if step(ui, "+", rows < MAX_ROWS, "One row more") {
+                    n += 1;
+                }
+                if n != rows {
+                    self.p.set_rows(n);
+                    self.edited();
+                }
+            }
+        });
+        let rows = self.p.rows;
+        let about = if rows == 0 {
+            format!("Each sound goes on the first row with room for it, so overlapping sounds stay apart (up to {MAX_LANES} rows).")
+        } else {
+            "Each group's sounds are on the row chosen here. Sounds that overlap on a row share its height.".to_string()
+        };
+        ui.with_layout(egui::Layout::top_down(Align::Min), |ui| ui.add(egui::Label::new(theme::dim(about).size(12.0)).wrap()));
+        if rows == 0 {
+            return;
+        }
+        ui.separator();
+        // One line per group, and one for the sounds in no group (`None`). A long list scrolls
+        // (at a height said outright: the menu sizes itself around what is in it).
+        let lines: Vec<Option<usize>> = (0..self.p.groups.len()).map(Some).chain([None]).collect();
+        if lines.len() > 9 {
+            egui::ScrollArea::vertical().max_height(340.0).min_scrolled_height(340.0).show(ui, |ui| {
+                for gi in lines {
+                    self.rows_line(ui, gi, picker_w);
+                }
+            });
+        } else {
+            for gi in lines {
+                self.rows_line(ui, gi, picker_w);
+            }
+        }
+    }
+
+    /// A line of the Rows menu: a group (or, `None`, the sounds in no group) and its row.
+    fn rows_line(&mut self, ui: &mut egui::Ui, gi: Option<usize>, picker_w: f32) {
+        let rows = self.p.rows;
+        let (name, color, row) = match gi {
+            Some(i) => (self.p.groups[i].name.clone(), Some(rgb(self.p.groups[i].color)), self.p.groups[i].row),
+            None => ("Sounds in no group".to_string(), None, self.p.loose_row),
+        };
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
+            match color {
+                Some(c) => ui.painter().circle_filled(dot.center(), 4.5, c),
+                None => ui.painter().circle_stroke(dot.center(), 4.0, Stroke::new(1.0, theme::FAINT)),
+            };
+            let w = (ui.available_width() - picker_w - ui.spacing().item_spacing.x).max(40.0);
+            let text = RichText::new(if name.trim().is_empty() { "Group" } else { name.as_str() }).size(13.0).color(if gi.is_some() { theme::TEXT } else { theme::DIM });
+            ui.allocate_ui_with_layout(vec2(w, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_width(w);
+                ui.add(egui::Label::new(text).truncate());
+            });
+            chosen = row_buttons(ui, rows, row);
+        });
+        if let Some(r) = chosen {
+            match gi {
+                Some(i) => self.p.groups[i].row = r,
+                None => self.p.loose_row = r,
+            }
+            self.edited();
+        }
+    }
+
     /// Screen x of a video time on the timeline as last drawn (for tests).
     #[cfg(test)]
     pub fn timeline_x(&self, seconds: f64) -> f32 {
@@ -112,7 +255,7 @@ impl App {
     }
 
     fn compute_boxes(&mut self, rect: Rect) {
-        let (lanes, _) = self.p.clip_lanes();
+        let (places, _) = self.p.clip_places();
         let mut boxes = Vec::with_capacity(self.p.clips.len());
         for c in &self.p.clips {
             let x0 = self.tl_x(rect, c.start_ms / 1000.0);
@@ -120,15 +263,18 @@ impl App {
             if x1 < rect.left() || x0 > rect.right() {
                 continue;
             }
-            let y = rect.top() + CUE_ZONE + lanes.get(&c.id).copied().unwrap_or(0) as f32 * LANE + 2.0;
+            // Sounds overlapping on a row share its height, a strip each with a pixel between.
+            let at = places.get(&c.id).copied().unwrap_or(Place { row: 0, strip: 0, strips: 1 });
+            let h = (LANE - 4.0 - (at.strips - 1) as f32) / at.strips as f32;
+            let y = rect.top() + CUE_ZONE + at.row as f32 * LANE + 2.0 + at.strip as f32 * (h + 1.0);
             let w = (x1 - x0).max(4.0);
-            boxes.push((c.id.clone(), Rect::from_min_size(pos2(x0, y), vec2(w, LANE - 4.0))));
+            boxes.push((c.id.clone(), Rect::from_min_size(pos2(x0, y), vec2(w, h))));
         }
         self.tl.boxes = boxes;
     }
 
     pub fn timeline(&mut self, ui: &mut egui::Ui) {
-        let (_, count) = self.p.clip_lanes();
+        let (_, count) = self.p.clip_places();
         let height = CUE_ZONE + count as f32 * LANE + TICKS;
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         ui.painter().rect_filled(rect, 10.0, theme::SURFACE);
@@ -378,12 +524,25 @@ impl App {
         let top = rect.top();
         let mut mesh = Mesh::default();
 
-        // Bands: the cue zone (with the video's waveform), a row per lane, the ruler.
+        // Bands: the cue zone (with the video's waveform), the rows of sounds, the ruler.
         let lanes = ((h - CUE_ZONE - TICKS) / LANE).round() as usize;
         for l in 0..lanes {
             if l % 2 == 1 {
                 let y = top + CUE_ZONE + l as f32 * LANE;
                 mesh.add_colored_rect(Rect::from_min_max(pos2(rect.left() + 1.0, y), pos2(rect.right() - 1.0, y + LANE)), Color32::from_white_alpha(4));
+            }
+        }
+        // Rows chosen by hand say whose they are, under the sounds: the row's number and its groups.
+        if self.p.rows > 0 {
+            let font = egui::FontId::proportional(10.5);
+            for row in 0..self.p.rows {
+                let mut names: Vec<&str> = self.p.groups.iter().filter(|g| g.row.min(self.p.rows - 1) == row).map(|g| g.name.as_str()).collect();
+                if self.p.row_of("") == row && self.p.clips.iter().any(|c| self.p.group(&c.group).is_none()) {
+                    names.push("no group");
+                }
+                let text = format!("{}  {}", row + 1, names.join(", "));
+                let at = pos2(rect.left() + 7.0, top + CUE_ZONE + (row as f32 + 0.5) * LANE);
+                painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.left() + (w * 0.5).min(360.0), rect.bottom()))).text(at, egui::Align2::LEFT_CENTER, text, font.clone(), theme::alpha(theme::FAINT, 0.75));
             }
         }
         mesh.add_colored_rect(Rect::from_min_max(pos2(rect.left() + 1.0, top + CUE_ZONE), pos2(rect.right() - 1.0, top + CUE_ZONE + 1.0)), theme::BORDER);
@@ -431,7 +590,7 @@ impl App {
         painter.add(Shape::mesh(std::mem::take(&mut mesh)));
 
         // Sounds: a block per file on the rows under the cue zone, in its group's colour.
-        let name_font = egui::FontId::proportional(11.0);
+        let name_font = |h: f32| egui::FontId::proportional((h - 1.0).min(11.0));
         for (id, b) in &self.tl.boxes {
             let Some(c) = self.p.clip(id) else { continue };
             let g = self.p.group(&c.group);
@@ -476,8 +635,8 @@ impl App {
                 painter.add(Shape::convex_polygon(vec![pos2(edge, b.top()), pos2(tip, b.top()), pos2(edge, b.bottom())], Color32::from_black_alpha(102), Stroke::NONE));
                 painter.line_segment([pos2(edge, b.bottom()), pos2(tip, b.top())], Stroke::new(1.0, Color32::WHITE));
             }
-            if b.width() > 30.0 {
-                painter.with_clip_rect(b.intersect(rect)).text(pos2(b.left() + 5.0, b.center().y), egui::Align2::LEFT_CENTER, &c.name, name_font.clone(), Color32::from_rgb(0x0b, 0x0c, 0x0e));
+            if b.width() > 30.0 && bh >= 10.0 {
+                painter.with_clip_rect(b.intersect(rect)).text(pos2(b.left() + 5.0, b.center().y), egui::Align2::LEFT_CENTER, &c.name, name_font(bh), Color32::from_rgb(0x0b, 0x0c, 0x0e));
             }
             if self.p.is_selected(c) {
                 painter.rect_stroke(b.expand(1.0), 6.0, Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);

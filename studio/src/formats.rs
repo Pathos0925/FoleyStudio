@@ -95,7 +95,7 @@ pub fn read_groups(list: &Value) -> Vec<Group> {
                 })
                 .unwrap_or_default();
             cues.sort_by_key(|c| c.time_ms);
-            Group { id, name, color, cues, mixdown: false, muted: false, hidden: false, attach: None, bus: String::new() }
+            Group { id, name, color, cues, mixdown: false, muted: false, hidden: false, attach: None, bus: String::new(), row: i }
         })
         .collect()
 }
@@ -138,6 +138,8 @@ pub struct Snapshot {
     pub project_id: String,
     pub project_name: String,
     pub buses: Vec<Bus>,
+    pub rows: usize,
+    pub loose_row: usize,
 }
 
 impl Snapshot {
@@ -153,6 +155,8 @@ impl Snapshot {
             project_id: p.project_id.clone(),
             project_name: p.project_name.clone(),
             buses: p.buses.clone(),
+            rows: p.rows,
+            loose_row: p.loose_row,
         })
     }
     pub fn group_of(&self, c: &Clip) -> Option<&Group> {
@@ -456,6 +460,7 @@ fn session_info(snap: &Snapshot, originals: &[(String, String, Arc<Vec<u8>>)]) -
         "muted_groups": snap.groups.iter().filter(|g| g.muted).map(|g| g.id.clone()).collect::<Vec<_>>(),
         "hidden_groups": snap.groups.iter().filter(|g| g.hidden).map(|g| g.id.clone()).collect::<Vec<_>>(),
         "speakers": speakers_json(&snap.buses, &snap.groups),
+        "rows": rows_json(snap.rows, snap.loose_row, &snap.groups),
         "sounds": sounds,
     })
 }
@@ -567,6 +572,7 @@ pub fn draft_json(p: &Project) -> Value {
         "muted_groups": p.groups.iter().filter(|g| g.muted).map(|g| g.id.clone()).collect::<Vec<_>>(),
         "hidden_groups": p.groups.iter().filter(|g| g.hidden).map(|g| g.id.clone()).collect::<Vec<_>>(),
         "speakers": speakers_json(&p.buses, &p.groups),
+        "rows": rows_json(p.rows, p.loose_row, &p.groups),
         "clips": p.clips.iter().map(|c| json!({
             "id": c.id, "name": c.name, "file_name": c.sound.file_name, "blob": c.sound.hash,
             "start_ms": num(c.start_ms), "group": c.group, "muted": c.muted,
@@ -671,5 +677,29 @@ pub fn apply_speakers(v: &Value, buses: &mut Vec<Bus>, groups: &mut [Group]) {
         g.attach = crate::live::attach_from(&e["attach"]);
         let bus = s(&e["bus"]);
         g.bus = if buses.iter().any(|b| b.id == bus) { bus } else { String::new() };
+    }
+}
+
+// ------------------------------------------------------------------ timeline rows
+// Kept in session.json and drafts as `rows`: how many rows of sounds the timeline has (0: as
+// many as it takes, sounds going wherever they fit), and which row each group's sounds are on.
+
+pub fn rows_json(count: usize, loose_row: usize, groups: &[Group]) -> Value {
+    json!({
+        "count": count,
+        "none": loose_row,
+        "groups": groups.iter().map(|g| (g.id.clone(), json!(g.row))).collect::<Map<String, Value>>(),
+    })
+}
+
+/// Reads `rows_json` back. A group it does not name keeps the row it has (its place in the list).
+pub fn apply_rows(v: &Value, p: &mut Project) {
+    let row = |v: &Value| v.as_u64().map(|r| (r as usize).min(MAX_ROWS - 1));
+    p.set_rows(v["count"].as_u64().unwrap_or(0) as usize);
+    p.loose_row = row(&v["none"]).unwrap_or(0);
+    for g in p.groups.iter_mut() {
+        if let Some(r) = row(&v["groups"][g.id.as_str()]) {
+            g.row = r;
+        }
     }
 }

@@ -248,12 +248,37 @@ different:
   sounds out of the Sounds list (the header counts them as hidden). Only the list changes: they
   still play, show on the timeline and go to Blender, and a hidden sound you select on the
   timeline shows in the list so you can edit it. Remembered in the draft and in sessions.
+- **Rows of your own on the timeline.** By itself the timeline makes as many rows as it takes
+  (up to 4), each sound going on the first row with room for it. **Rows** (in the bar above
+  the timeline) › **Set by hand** lets you choose instead: how many rows there are (`−` / `+`,
+  up to 12) and, with the numbered buttons beside each group, which row that group's sounds are
+  on. Several groups can share a row, and the sounds in no group have a row too. The
+  highlighted group's card has the same buttons (**Row**). Each row shows its number and its
+  groups at its left end. Sounds that overlap on one row share its height, a strip each.
+  Only the look of the timeline changes: nothing is different in what plays or goes to
+  Blender. Remembered in the draft and in sessions, and undone with `Ctrl+Z`.
 - **Pitch and speed apart.** Beside the pitch slider is a link button. Linked (the default),
   pitch and speed move together like tape, as on the page. Unlinked, each is its own: change
   the pitch and the length stays, or change the speed (25% to 400%) and the pitch stays, or
   both. The sound is then time-stretched (you see `≈` beside the speed), and that stretched
   audio is what is heard, mixed down and written into the file for Blender. The page does
   not stretch: it plays such a sound as tape, at its pitch.
+- **Undo and redo.** `Ctrl+Z` takes the last change back, `Ctrl+Y` (or `Ctrl+Shift+Z`) makes it
+  again; the two arrows at the end of the Recent bar do the same, and a note over the picture
+  says what was undone. Everything in the project is covered: cues, sounds (placing, moving,
+  trimming, fades, volume, pitch, speed, names, deleting, pasting), event groups, the
+  timeline's rows and mix speakers, up to 200 steps back. A slider dragged or a name typed is
+  one step. Undoing **Fill In–Out** brings In and Out back as well. The history starts when a
+  video is opened or a session is loaded, and is not kept in files. The palette's own pick,
+  zoom and boost are not part of it. While you type in a field, `Ctrl+Z` is that field's own.
+- **The palette has a playhead of its own**, apart from the video's: the white line over the
+  spectrogram, with its handle on the ruler below. The ▶ at the start of the palette's bar
+  (or `Shift`+`Space`) plays the recording alone from there and pauses it there, while the
+  video stays where it is; at the end it starts over. **Drag with the right mouse button**
+  over the spectrogram (or with either button along the ruler) to slide the playhead and hear
+  what it passes, at the recording's own pitch however fast you go, to find a sound by ear.
+  The pick is left alone. A left click still puts the playhead there. `P` previews the pick as
+  before; without a pick it plays from the playhead. This works without a video open too.
 - Open files with the buttons, by dropping them on the window, or by passing them on the
   command line (`FoleyStudio.exe video.mp4 session.foleysession.zip`, or "Open with").
 - Not (yet) the same as the page: pasting sound files copied in Explorer with `Ctrl+V` (drop
@@ -381,7 +406,8 @@ to confirm the sounds are *heard* at the recorded times.
 FoleyStudio's tests check the file formats against the test exports (sessions round-trip
 exactly, Blender exports and mixes match docs/FORMAT.md) and drive the real app with simulated
 mouse and keys: scrubbing, cues, moving and trimming sounds, selection, copy and paste, In and
-Out, zoom, playback, drafts, and placing palette picks.
+Out, zoom, playback, drafts, placing palette picks, undo and redo, the palette's playhead,
+and the timeline's rows.
 
 ## Licence
 

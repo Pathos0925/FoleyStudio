@@ -3,13 +3,17 @@
 //! In and Out on the timeline first, and the pick gets exactly that length: slide it along the
 //! recording to find the right bit, then place it to fill the range. A placed part is cut into
 //! a WAV of its own, so the long file is never copied into the session or the Blender export.
+//!
+//! The palette has a playhead of its own, apart from the video's: Play runs the recording from
+//! it (and it stays where it is paused), and sliding it with the right mouse button plays what
+//! it passes, to find a sound by ear.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use eframe::egui::{self, pos2, vec2, Align, Color32, CursorIcon, Layout, PointerButton, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions};
+use eframe::egui::{self, pos2, vec2, Align, Color32, CursorIcon, Layout, PointerButton, Rect, RichText, Sense, Shape, Stroke, TextureHandle, TextureOptions};
 
 use crate::app::{App, Job};
 use crate::audio::decode::WavInfo;
@@ -46,6 +50,8 @@ pub struct ShelfEntry {
 
 pub struct Preview {
     pub with_video: bool,
+    /// The recording playing on from the palette's playhead, which moves with it (not a pick being heard).
+    pub follow: bool,
     from: f64,
     to: f64,
     in_s: f64,
@@ -65,6 +71,8 @@ enum SpecDrag {
     New { anchor: f64, x0: f32, moved: bool },
     Move { grab: f64, x0: f32, moved: bool },
     Edge { is_in: bool, from0: [f64; 2], marks: Option<(i64, i64)>, x0: f32, moved: bool },
+    /// The playhead slid by hand, heard as it goes. `at`: where it was last heard.
+    Scrub { at: f64 },
 }
 
 pub enum PaletteJob {
@@ -84,6 +92,7 @@ pub struct Palette {
     pub spec: Option<Arc<Spec>>,
     pub view: [f64; 2],
     pub sel: Option<[f64; 2]>,
+    /// The palette's playhead, in seconds of the recording.
     pub cursor: f64,
     pub boost: f64,
     pub preview: Option<Preview>,
@@ -147,6 +156,14 @@ impl Palette {
     }
     pub fn preview_with_video(&self) -> bool {
         self.preview.as_ref().is_some_and(|p| p.with_video)
+    }
+    /// The recording is playing on from the palette's playhead.
+    pub fn playing(&self) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.follow)
+    }
+    /// The playhead is being slid by hand.
+    pub fn scrubbing(&self) -> bool {
+        matches!(self.drag, Some(SpecDrag::Scrub { .. }))
     }
     fn duration(&self) -> f64 {
         self.audio.as_ref().map_or(0.0, |a| a.duration_s())
@@ -430,13 +447,13 @@ impl App {
             pal.view = [st, st + span];
         }
     }
-    /// Loudest sample of the pick (or from the cursor to the end without one).
+    /// Loudest sample of the pick (or of the whole recording without one).
     fn pick_peak(&mut self) -> f32 {
         let pal = &mut self.palette;
         let Some(a) = pal.audio.clone() else { return 0.0 };
         let range = match pal.sel {
             Some(s) => s,
-            None => [pal.cursor, a.duration_s()],
+            None => [0.0, a.duration_s()],
         };
         if let Some((k, r, p)) = &pal.peak_cache {
             if *k == pal.key && *r == range {
@@ -508,51 +525,98 @@ impl App {
     }
     pub fn stop_preview(&mut self) {
         let Some(p) = self.palette.preview.take() else { return };
+        if p.follow {
+            // Paused: the playhead stays where the sound got to.
+            if let Some(t) = self.engine.preview_position() {
+                self.palette.cursor = t;
+            }
+            self.settings_changed();
+        }
         self.engine.stop_preview();
         self.engine.set_preview_clip(None);
         if p.with_video && self.playing {
             self.pause();
         }
     }
-    /// The pick on its own, or (with In and Out set) over the video playing that range.
+    /// Plays the recording on its own from the palette's playhead, or pauses it there. The
+    /// video is left alone: this is the palette's own transport.
+    pub fn toggle_palette_play(&mut self) {
+        if self.palette.preview.is_some() {
+            self.stop_preview();
+            return;
+        }
+        let Some(audio) = self.palette.audio.clone() else { return };
+        let dur = audio.duration_s();
+        // At the end, Play starts over.
+        let from = if self.palette.cursor >= dur - 0.01 { 0.0 } else { self.palette.cursor.max(0.0) };
+        self.palette.cursor = from;
+        self.engine.preview(audio, from, dur, self.palette.boost_gain() as f32);
+        self.palette.preview = Some(Preview { with_video: false, follow: true, from, to: dur, in_s: 0.0 });
+    }
+    /// The pick on its own, or (with In and Out set) over the video playing that range. Without
+    /// a pick: the recording from the palette's playhead.
     pub fn toggle_preview(&mut self) {
         if self.palette.preview.is_some() {
             self.stop_preview();
             return;
         }
         let Some(audio) = self.palette.audio.clone() else { return };
-        let (from, to) = match self.palette.sel {
-            Some(s) => (s[0], s[1]),
-            None => (self.palette.cursor, audio.duration_s()),
+        let Some(sel) = self.palette.sel else {
+            self.toggle_palette_play();
+            return;
         };
+        let (from, to) = (sel[0], sel[1]);
         if to - from < MIN_PICK_S {
             return;
         }
-        if self.palette.sel.is_some() && self.p.mark_done() && self.has_video() {
+        if self.p.mark_done() && self.has_video() {
             let m = self.p.mark.unwrap();
             let (in_s, out_s) = (m.in_ms.unwrap() / 1000.0, m.out_ms.unwrap() / 1000.0);
             self.pause();
             let clip = self.preview_clip(from, to, in_s);
             self.engine.set_preview_clip(clip);
             self.play_from(in_s + 1e-4, out_s);
-            self.palette.preview = Some(Preview { with_video: true, from, to, in_s });
+            self.palette.preview = Some(Preview { with_video: true, follow: false, from, to, in_s });
         } else {
             self.engine.preview(audio, from, to, self.palette.boost_gain() as f32);
-            self.palette.preview = Some(Preview { with_video: false, from, to, in_s: 0.0 });
+            self.palette.preview = Some(Preview { with_video: false, follow: false, from, to, in_s: 0.0 });
         }
     }
+    /// Where a pick being previewed has got to (the palette's own playback moves its playhead instead).
     fn preview_time(&self) -> Option<f64> {
-        let p = self.palette.preview.as_ref()?;
+        let p = self.palette.preview.as_ref().filter(|p| !p.follow)?;
         if p.with_video {
             Some(p.to.min(p.from + (self.cur_t - p.in_s).max(0.0)))
         } else {
             self.engine.preview_position()
         }
     }
-    /// Notices a preview that has ended by itself.
+    /// Moves the playhead with the palette's own playback, and notices a preview that has ended by itself.
     pub fn palette_tick(&mut self) {
-        if let Some(p) = &self.palette.preview {
-            if !p.with_video && self.engine.preview_position().is_none() {
+        let Some(p) = &self.palette.preview else { return };
+        if p.with_video {
+            return;
+        }
+        let (follow, end) = (p.follow, p.to);
+        match self.engine.preview_position() {
+            Some(t) if follow => {
+                let pal = &mut self.palette;
+                pal.cursor = t;
+                // Zoomed in, the view turns the page when the playhead runs off it.
+                let f = t / pal.duration().max(1e-9);
+                let [v0, v1] = pal.view;
+                if f > v1 || f < v0 {
+                    let span = v1 - v0;
+                    let start = (f - span * 0.05).clamp(0.0, 1.0 - span);
+                    pal.view = [start, start + span];
+                }
+            }
+            Some(_) => {}
+            None => {
+                if follow {
+                    self.palette.cursor = end;
+                    self.settings_changed();
+                }
                 self.palette.preview = None;
             }
         }
@@ -595,11 +659,12 @@ impl App {
                 self.remember_used(sel[0], sel[1], file);
                 let name = c.name.clone();
                 c.group = self.group_for_new(&name);
-                self.place_clip(c);
+                // In and Out go first, so that placing and clearing them is one step to undo.
                 if fill {
                     self.p.mark = None;
                     self.mark_changed(false);
                 }
+                self.place_clip(c);
                 if clipped {
                     self.say(format!("Placed “{name}” at {}, but it clips at {} dB of boost. Remove it (Del), turn the boost down or press fit, and place it again.", fmt_ms(at), signed(self.palette.boost)), true);
                 } else {
@@ -681,7 +746,21 @@ impl App {
         let sel = self.palette.sel;
         let peak = self.pick_peak();
         let style = ui.style().clone();
+        let roomy = ui.available_width() >= 900.0;
         ui.horizontal(|ui| {
+            // The palette's own transport: the recording alone, from its playhead.
+            let playing = self.palette.playing();
+            let tip = "Play the recording on its own from the palette's playhead, or pause it there (Shift+Space). The video stays where it is.\nSlide the playhead with the right mouse button (or along the ruler under the spectrogram) to hear what it passes.";
+            if ui.add_enabled(has_audio, theme::icon_button(if playing { theme::I_PAUSE } else { theme::I_PLAY }, playing, TEAL)).on_hover_text(tip).clicked() {
+                self.toggle_palette_play();
+            }
+            if has_audio && roomy {
+                let live = playing || self.palette.scrubbing();
+                ui.label(theme::mono(fmt_ms(self.palette.cursor * 1000.0)).color(if live { TEAL } else { DIM }).size(12.0)).on_hover_text("Where the palette's playhead is in the recording");
+                ui.add_space(2.0);
+                ui.separator();
+                ui.add_space(2.0);
+            }
             let sel_text = match (sel, &self.palette.audio) {
                 (Some(s), _) => format!("{} – {} · {:.2} s", fmt_ms(s[0] * 1000.0), fmt_ms(s[1] * 1000.0), s[1] - s[0]),
                 (None, Some(a)) => format!("{} long · drag over it to pick a part", fmt_ms(a.duration_s() * 1000.0)),
@@ -712,14 +791,15 @@ impl App {
                 if ui.add_enabled(can_place, theme::primary_icon(theme::I_ADD, place_label, &style)).on_hover_text(tip).clicked() {
                     self.place_from_palette();
                 }
-                let (ic, prev) = if self.palette.preview.is_some() {
+                let (ic, prev) = if self.palette.preview.as_ref().is_some_and(|p| !p.follow) {
                     (theme::I_STOP, "Stop")
                 } else if fill && sel.is_some() && self.has_video() {
                     (theme::I_PLAY, "Preview with video")
                 } else {
                     (theme::I_PLAY, "Preview")
                 };
-                if ui.add_enabled(has_audio, theme::tool(ic, prev, &style)).on_hover_text("Hear the picked part (P)").clicked() {
+                let tip = if sel.is_some() { "Hear the picked part (P)" } else { "Hear the picked part (P). Drag over the spectrogram to pick one; without a pick, P plays the recording from the playhead." };
+                if ui.add_enabled(has_audio && sel.is_some(), theme::tool(ic, prev, &style)).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
                     self.toggle_preview();
                 }
                 ui.add_space(6.0);
@@ -778,7 +858,8 @@ impl App {
             }
             return;
         };
-        self.spectro_input(ui, srect, &resp);
+        let ruler = Rect::from_min_max(pos2(rect.left(), srect.bottom()), rect.max);
+        self.spectro_input(ui, srect, ruler, &resp);
         let dur = self.palette.duration();
         let pal = &mut self.palette;
 
@@ -834,9 +915,6 @@ impl App {
             let mid = srect.center().y;
             painter.rect_filled(Rect::from_min_size(pos2(a - 2.0, mid - 10.0), vec2(4.0, 20.0)), 0.0, TEAL);
             painter.rect_filled(Rect::from_min_size(pos2(b - 2.0, mid - 10.0), vec2(4.0, 20.0)), 0.0, TEAL);
-        } else {
-            let x = pal.x_of(rect, pal.cursor);
-            painter.rect_filled(Rect::from_min_size(pos2(x - 0.5, srect.top()), vec2(1.0, sh)), 0.0, TEAL);
         }
         // Used parts, along the top: dim if used before, bright if on this video's timeline now.
         let used = self.used_parts().to_vec();
@@ -853,23 +931,48 @@ impl App {
                 }
             }
         }
+        // A pick being previewed: where it has got to.
         if let Some(t) = self.preview_time() {
             let x = self.palette.x_of(rect, t);
+            painter.rect_filled(Rect::from_min_size(pos2(x - 0.5, srect.top()), vec2(1.0, sh)), 0.0, TEAL);
+        }
+        // The palette's playhead: a line over the spectrogram with its handle on the ruler below.
+        let pal = &self.palette;
+        let x = pal.x_of(rect, pal.cursor);
+        if x >= rect.left() - 1.0 && x <= rect.right() + 1.0 {
+            let (y0, y1) = (srect.bottom(), rect.bottom() - 1.0);
             painter.rect_filled(Rect::from_min_size(pos2(x - 1.0, srect.top()), vec2(2.0, sh)), 0.0, Color32::WHITE);
+            painter.add(Shape::convex_polygon(vec![pos2(x, y0 - 1.0), pos2(x + 6.0, y0 + 6.0), pos2(x + 6.0, y1), pos2(x - 6.0, y1), pos2(x - 6.0, y0 + 6.0)], Color32::WHITE, Stroke::NONE));
+            // While it moves, it says where it is.
+            if pal.playing() || pal.scrubbing() {
+                let g = painter.layout_no_wrap(fmt_ms(pal.cursor * 1000.0), egui::FontId::monospace(11.0), theme::TEXT);
+                let r = Rect::from_min_size(pos2(x + 6.0, srect.top() + USED_STRIP + 4.0), g.size() + vec2(10.0, 4.0));
+                let r = if r.right() > rect.right() - 2.0 { r.translate(vec2(-(r.width() + 12.0), 0.0)) } else { r };
+                painter.rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(20, 22, 27, 230));
+                painter.galley(r.min + vec2(5.0, 2.0), g, theme::TEXT);
+            }
         }
     }
 
     /// Spectrogram: drag to pick (or, with In and Out set, to slide the pick), drag the pick's
-    /// edges to resize it, click to set where a preview starts, scroll to zoom, pan like the timeline.
-    fn spectro_input(&mut self, ui: &mut egui::Ui, rect: Rect, resp: &egui::Response) {
+    /// edges to resize it, click to put the playhead there, scroll to zoom, pan like the timeline.
+    /// The right button anywhere (or any button on the `ruler` under it) slides the playhead,
+    /// and what it passes is heard.
+    fn spectro_input(&mut self, ui: &mut egui::Ui, rect: Rect, ruler: Rect, resp: &egui::Response) {
         let ctx = ui.ctx().clone();
-        let (pos, pressed, pressed_mid, down, released, mods, wheel) = ctx.input(|i| {
+        let (pos, pressed, pressed_mid, pressed_right, down, released, mods, wheel) = ctx.input(|i| {
             let wheel: Vec<(egui::MouseWheelUnit, egui::Vec2, egui::Modifiers)> =
                 i.events.iter().filter_map(|e| if let egui::Event::MouseWheel { unit, delta, modifiers, .. } = e { Some((*unit, *delta, *modifiers)) } else { None }).collect();
-            (i.pointer.latest_pos(), i.pointer.button_pressed(PointerButton::Primary), i.pointer.button_pressed(PointerButton::Middle), i.pointer.any_down(), i.pointer.any_released(), i.modifiers, wheel)
+            let p = &i.pointer;
+            (p.latest_pos(), p.button_pressed(PointerButton::Primary), p.button_pressed(PointerButton::Middle), p.button_pressed(PointerButton::Secondary), p.any_down(), p.any_released(), i.modifiers, wheel)
         });
         let over = resp.hovered() && pos.is_some_and(|p| rect.contains(p));
+        let on_ruler = resp.hovered() && pos.is_some_and(|p| ruler.contains(p));
         let fps = self.p.fps;
+        if self.palette.drag.is_none() && ((pressed_right && (over || on_ruler)) || (pressed && on_ruler)) {
+            self.stop_preview(); // the playhead is in the hand now
+            self.palette.drag = Some(SpecDrag::Scrub { at: f64::NAN });
+        }
         if over && self.palette.drag.is_none() && (pressed || pressed_mid) {
             let p = pos.unwrap();
             let pal = &mut self.palette;
@@ -951,21 +1054,39 @@ impl App {
                     ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
                     self.palette.drag = Some(SpecDrag::Edge { is_in, from0, marks, x0, moved });
                 }
+                Some(SpecDrag::Scrub { at }) => {
+                    // The playhead goes where the hand is; a move is heard (and so is the press).
+                    if t != at {
+                        self.palette.cursor = t;
+                        if let Some(audio) = self.palette.audio.clone() {
+                            self.engine.scrub(audio, t, self.palette.boost_gain() as f32);
+                        }
+                    }
+                    ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                    self.palette.drag = Some(SpecDrag::Scrub { at: t });
+                }
                 None => {}
             }
         }
         if released && !down {
             if let Some(d) = self.palette.drag.take() {
-                if let SpecDrag::New { anchor, moved, .. } = d {
-                    if !moved {
-                        self.palette.sel = None;
-                        self.palette.cursor = anchor;
-                    } else if self.palette.sel.is_some_and(|s| s[1] - s[0] < MIN_PICK_S) {
-                        self.palette.sel = None;
+                match d {
+                    SpecDrag::New { anchor, moved, .. } => {
+                        if !moved {
+                            self.palette.sel = None;
+                            self.palette.cursor = anchor;
+                        } else if self.palette.sel.is_some_and(|s| s[1] - s[0] < MIN_PICK_S) {
+                            self.palette.sel = None;
+                        }
                     }
+                    SpecDrag::Scrub { .. } => self.engine.end_scrub(),
+                    _ => {}
                 }
                 self.settings_changed();
             }
+        }
+        if on_ruler && self.palette.drag.is_none() {
+            ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         if over && self.palette.drag.is_none() {
             let p = pos.unwrap();

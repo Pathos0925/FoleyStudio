@@ -287,6 +287,7 @@ impl App {
         let buses: Vec<(String, String)> = self.p.buses.iter().map(|b| (b.id.clone(), b.name.clone())).collect();
         let targets = self.blender.targets.clone();
         let connected = self.blender_connected();
+        let rows = self.p.rows;
         let frame = egui::Frame::new()
             .fill(if active { SURFACE } else { theme::alpha(SURFACE, 0.6) })
             .stroke(Stroke::new(1.0, if active { theme::alpha(TEAL, 0.7) } else { BORDER }))
@@ -409,6 +410,17 @@ impl App {
                         acts.push(Act::Changed);
                     }
                 });
+                // The timeline's rows are set by hand (the Rows menu over the timeline): this group's.
+                if rows > 0 {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([58.0, 20.0], egui::Label::new(RichText::new("Row").size(12.5).color(DIM)).halign(Align::Min))
+                            .on_hover_text("The timeline row this group's sounds are on. The Rows menu over the timeline sets how many rows there are.");
+                        if let Some(r) = crate::ui_timeline::row_buttons(ui, rows, g.row) {
+                            g.row = r;
+                            acts.push(Act::Edited);
+                        }
+                    });
+                }
                 if g.cues.is_empty() {
                     ui.label(RichText::new("No cues yet. Park the video on the moment and press M.").size(12.5).color(FAINT));
                 }

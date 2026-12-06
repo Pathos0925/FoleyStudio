@@ -32,7 +32,11 @@ file, `session.json`, holding what only the editor uses: `format: "foleyrec-sess
 `view` (the visible part of the timeline, `[start, end]` as fractions), `mixdown` (ids of the
 groups marked to be mixed down), `muted_groups` (ids of the groups muted as a whole),
 `hidden_groups` (FoleyStudio: ids of the groups whose sounds are hidden from the Sounds list;
-a view setting only, nothing else changes) and
+a view setting only, nothing else changes), `rows` (FoleyStudio: the timeline's rows of
+sounds, a view setting only: `count`, how many there are, 0 or absent meaning as many as it
+takes with each sound on the first row free; `groups`, group id to the row its sounds are on,
+counted from 0, a row past the last being the last; and `none`, the row of the sounds in no
+group) and
 `sounds` (take id to its exact `gain_db` and `pitch_st`, `speed`, and `muted`: the sound's own mute).
 `speed` (FoleyStudio) is how fast the sound plays, 0.25 to 4 (2: half as long). Absent, or
 equal to `2^(pitch_st/12)`, the sound plays like tape; otherwise pitch and length are set

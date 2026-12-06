@@ -455,7 +455,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(theme::icon(I_HISTORY, 12.0).color(FAINT));
             ui.label(theme::caps("Recent"));
-            let right_w = 280.0;
+            let right_w = 348.0 + if self.p.rows > 0 { 92.0 } else { 70.0 };
             let avail = (ui.available_width() - right_w).max(80.0);
             let where_ = if self.settings.own_groups {
                 " in a group of its own".to_string()
@@ -499,6 +499,17 @@ impl App {
                 self.forget_recent(&k);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Undo and redo, at the end of the row, where they stay put (right to left: redo is added first).
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let tip = "Redo: make the change last undone again (Ctrl+Y or Ctrl+Shift+Z)";
+                if ui.add_enabled(self.history.can_redo(), theme::icon_button(I_REDO, false, TEAL)).on_hover_text(tip).on_disabled_hover_text("Nothing to redo (Ctrl+Y)").clicked() {
+                    self.redo();
+                }
+                let tip = "Undo the last change to the cues, sounds, groups, rows or mix speakers (Ctrl+Z)";
+                if ui.add_enabled(self.history.can_undo(), theme::icon_button(I_UNDO, false, TEAL)).on_hover_text(tip).on_disabled_hover_text("Nothing to undo (Ctrl+Z)").clicked() {
+                    self.undo();
+                }
+                ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if ui.add(theme::chip("Own groups", self.settings.own_groups)).on_hover_text("When on, each sound added (a file, a Recent sound or a palette pick) gets a new event group of its own, named after it, instead of going into the highlighted group").clicked() {
                     self.settings.own_groups = !self.settings.own_groups;
@@ -513,6 +524,7 @@ impl App {
                     self.settings.auto_fade_on = !self.settings.auto_fade_on;
                     self.settings_changed();
                 }
+                self.rows_menu(ui);
             });
         });
     }
@@ -558,8 +570,8 @@ impl App {
         let sections: [(&str, &[(&str, &str)]); 5] = [
             ("Playback", &[("Space", "Play / pause"), ("← →", "One frame back / forward"), ("Shift ← →", "One second back / forward"), ("[  ]", "Previous / next cue")]),
             ("Marking", &[("M", "Cue on this frame"), ("1 – 9", "Highlight an event group"), ("I  O", "Mark In / Out"), ("Esc", "Clear In and Out, or the selection")]),
-            ("Sounds", &[("A", "Add sound files here"), ("Shift 1 – 9", "Place a Recent sound here"), ("Ctrl A", "Select every sound"), ("Ctrl C / X / V", "Copy, cut, paste at this frame"), ("Del", "Remove the selected sounds or cue")]),
-            ("Palette", &[("P", "Preview the pick"), ("Enter", "Place the pick (or fill In–Out)"), ("Alt 1 – 9", "Switch palette sound")]),
+            ("Sounds", &[("A", "Add sound files here"), ("Shift 1 – 9", "Place a Recent sound here"), ("Ctrl A", "Select every sound"), ("Ctrl C / X / V", "Copy, cut, paste at this frame"), ("Del", "Remove the selected sounds or cue"), ("Ctrl Z / Y", "Undo / redo")]),
+            ("Palette", &[("P", "Preview the pick"), ("Shift Space", "Play / pause the recording from the palette's playhead"), ("Right drag", "Slide the palette's playhead and hear it"), ("Enter", "Place the pick (or fill In–Out)"), ("Alt 1 – 9", "Switch palette sound")]),
             ("Mouse", &[("Click / drag", "Scrub the timeline"), ("Drag a block", "Move a sound (whole frames)"), ("Drag an edge", "Trim a sound"), ("Ctrl click / box", "Select several sounds"), ("Shift drag", "Mark an In–Out range"), ("Wheel", "Zoom (Shift: pan)"), ("Middle / Alt drag", "Pan"), ("Double-click", "Show the whole video")]),
         ];
         let mut open = true;

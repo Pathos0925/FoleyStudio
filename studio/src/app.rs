@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::audio::engine::Engine;
 use crate::audio::AudioData;
 use crate::formats::{self, Opened, Snapshot};
+use crate::history::{History, Merge};
 use crate::model::*;
 use crate::palette::Palette;
 use crate::store::{RecentEntry, Settings, Store};
@@ -89,6 +90,10 @@ pub struct App {
     pub notice: Option<Notice>,
     pub tl: TimelineState,
     pub clipboard: Vec<Clip>,
+    /// Undo and redo: the project's earlier states.
+    pub history: History,
+    /// Counts presses of a mouse button: changes made during one press are one step to undo.
+    press_serial: u64,
     pending_session: Option<Opened>,
     /// An export read while its video was still opening: added once the video is open.
     pending_export: Option<Opened>,
@@ -148,6 +153,8 @@ impl App {
             notice: None,
             tl: TimelineState::default(),
             clipboard: Vec::new(),
+            history: History::default(),
+            press_serial: 0,
             pending_session: None,
             pending_export: None,
             recent_cache: HashMap::new(),
@@ -310,17 +317,68 @@ impl App {
 
     // -------------------------------------------------------------- changes and persistence
 
-    /// Something in the project changed: the draft is saved shortly and playback hears it at once.
+    /// Something in the project changed: it can be undone, the draft is saved shortly and
+    /// playback hears it at once.
     pub fn changed(&mut self) {
+        self.note_change();
+        self.touch();
+    }
+    /// Text edits: undoable and stored, without the work of rebuilding what plays.
+    pub fn edited(&mut self) {
+        self.note_change();
+        self.p.dirty = true;
+        self.draft_due = Some(Instant::now() + Duration::from_millis(400));
+    }
+    /// The project is not what it was (a change, or one taken back).
+    fn touch(&mut self) {
         self.p.dirty = true;
         self.draft_due = Some(Instant::now() + Duration::from_millis(400));
         self.sync_clips();
         self.schedule_live(350);
     }
-    /// Text edits: stored, without the work of rebuilding what plays.
-    pub fn edited(&mut self) {
-        self.p.dirty = true;
-        self.draft_due = Some(Instant::now() + Duration::from_millis(400));
+    /// Keeps the state before this change to go back to. A slider being dragged or a name being
+    /// typed says "changed" many times: all of one mouse press, or of one text field, is one step.
+    fn note_change(&mut self) {
+        let merge = if self.ctx.input(|i| i.pointer.any_down()) {
+            Some(Merge::Press(self.press_serial))
+        } else if self.ctx.egui_wants_keyboard_input() {
+            self.ctx.memory(|m| m.focused()).map(Merge::Typing)
+        } else {
+            None
+        };
+        self.history.commit(&self.p, merge);
+    }
+    pub fn undo(&mut self) {
+        self.travel(false);
+    }
+    pub fn redo(&mut self) {
+        self.travel(true);
+    }
+    fn travel(&mut self, redo: bool) {
+        // Not in the middle of a drag: what it has done so far is not a step yet.
+        if self.ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        if self.palette.preview_with_video() {
+            self.stop_preview();
+        }
+        let (fps, mark) = (self.p.fps, self.p.mark);
+        let what = if redo { self.history.redo(&mut self.p) } else { self.history.undo(&mut self.p) };
+        let Some(what) = what else {
+            self.say(if redo { "Nothing to redo." } else { "Nothing to undo." }, false);
+            return;
+        };
+        if self.p.fps != fps {
+            if let Some(v) = &self.video {
+                v.set_fps(self.p.fps);
+            }
+            self.tex_frame = -1;
+        }
+        if self.p.mark != mark {
+            self.mark_changed(false);
+        }
+        self.touch();
+        self.say(format!("{} {what}.", if redo { "Redid" } else { "Undid" }), false);
     }
     pub fn sync_clips(&mut self) {
         self.apply_engine_audio();
@@ -742,6 +800,7 @@ impl App {
         self.cur_t = 0.0;
         self.shown_decoder_error = false;
         self.p = Project::default();
+        self.history.reset(&self.p);
         self.sync_clips();
         self.notice = None;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -779,6 +838,7 @@ impl App {
         self.seek_frame(0);
         self.p.dirty = false;
         self.sync_clips();
+        self.history.reset(&self.p); // undo goes back to the video as opened, no further
         if let Some(export) = self.pending_export.take() {
             self.load_project_zip(export);
         }
@@ -808,6 +868,7 @@ impl App {
         self.p.frame_base = e["frame_base"].as_i64().unwrap_or(0);
         formats::apply_flags(&mut self.p.groups, e);
         formats::apply_speakers(&e["speakers"], &mut self.p.buses, &mut self.p.groups);
+        formats::apply_rows(&e["rows"], &mut self.p);
         if let Some(a) = e["active_group"].as_str().filter(|a| self.p.group(a).is_some()) {
             self.p.active = Some(a.to_string());
         }
@@ -868,11 +929,13 @@ impl App {
         self.p.frame_base = s["frame_base"].as_i64().unwrap_or(0);
         formats::apply_flags(&mut self.p.groups, &s);
         formats::apply_speakers(&s["speakers"], &mut self.p.buses, &mut self.p.groups);
+        formats::apply_rows(&s["rows"], &mut self.p);
         self.p.active = s["active_group"].as_str().filter(|a| self.p.group(a).is_some()).map(String::from).or_else(|| self.p.groups.first().map(|g| g.id.clone()));
         if let Some(view) = formats::valid_view(&s["view"]) {
             self.p.view = view;
         }
         self.sync_clips();
+        self.history.reset(&self.p);
         self.load_takes(opened, true);
     }
 
@@ -1007,6 +1070,7 @@ impl App {
         self.pending_export = None;
         self.pending_video = None;
         self.p = Project::default();
+        self.history.reset(&self.p);
         self.sync_clips();
         self.palette = Palette::empty();
         self.settings_changed();
@@ -1048,8 +1112,11 @@ impl App {
                     for c in &clips {
                         self.stored_blobs.insert(c.sound.hash.clone());
                     }
+                    let n = clips.len();
                     self.p.clips.extend(clips);
                     self.p.drop_dangling_groups();
+                    // The draft as it was is where undo starts, also if something was done meanwhile.
+                    self.history.absorb_clips(&self.p.clips[self.p.clips.len() - n..]);
                     self.sync_clips();
                     if lost > 0 {
                         self.say(format!("{} from last time could not be restored (the audio is no longer kept). Add {} again.", plural(lost, "sound"), if lost == 1 { "it" } else { "them" }), true);
@@ -1119,6 +1186,7 @@ impl App {
                     self.changed();
                     let miss = if missing.is_empty() { String::new() } else { format!(" Could not read: {}.", missing.join(", ")) };
                     if session {
+                        self.history.reset(&self.p);
                         self.p.dirty = false; // exactly what is in the file
                         self.say(format!("Session opened: {} and {}.{miss}", plural(self.p.cue_count(), "cue"), plural(added, "sound")), !missing.is_empty());
                     } else {
@@ -1168,7 +1236,7 @@ impl App {
         }
         // The editor's keys are taken out of the input, so a focused button does not also act on
         // Space or Enter, and the arrows do not move keyboard focus.
-        if !typing && self.has_video() {
+        if !typing && (self.has_video() || self.palette.open) {
             ctx.input_mut(|i| {
                 i.events.retain(|e| {
                     !matches!(e, egui::Event::Key { key: Key::Space | Key::Enter | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape, modifiers, .. } if !modifiers.ctrl && !modifiers.command && !modifiers.alt)
@@ -1192,6 +1260,19 @@ impl App {
                 self.p.select_clips(&all);
                 continue;
             }
+            if ctrl && !m.alt && !typing && matches!(key, Key::Z | Key::Y) {
+                if key == Key::Y || m.shift {
+                    self.redo();
+                } else {
+                    self.undo();
+                }
+                continue;
+            }
+            // The palette plays on its own, with or without a video.
+            if key == Key::Space && m.shift && !ctrl && !m.alt && !typing && self.palette.open && self.palette.audio.is_some() {
+                self.toggle_palette_play();
+                continue;
+            }
             if m.alt && !ctrl && !m.shift && digit(phys) > 0 {
                 if let Some(key) = self.palette.shelf.get(digit(phys) - 1).map(|e| e.key.clone()) {
                     self.show_palette_sound(&key);
@@ -1204,6 +1285,11 @@ impl App {
             }
             if !typing && key == Key::Escape && self.show_shortcuts {
                 self.show_shortcuts = false;
+                continue;
+            }
+            // The palette is there without a video too.
+            if key == Key::P && !typing && !ctrl && !m.alt {
+                self.toggle_preview();
                 continue;
             }
             if typing || !self.has_video() || ctrl || m.alt {
@@ -1229,7 +1315,6 @@ impl App {
                     self.p.set_mark(false, ms);
                     self.mark_changed(true);
                 }
-                Key::P => self.toggle_preview(),
                 Key::Enter if self.palette.open => self.place_from_palette(),
                 Key::Escape if self.p.mark.is_some() || self.palette.preview.is_some() => {
                     self.stop_preview();
@@ -1362,6 +1447,9 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            self.press_serial += 1;
+        }
         self.process_jobs();
         self.link_tick();
         self.handle_drops(&ctx);
@@ -1408,6 +1496,7 @@ impl eframe::App for App {
         });
         self.shortcuts_window(&ctx);
 
+        self.history.look(&self.p);
         self.persist(false);
         // Keep the window ticking only while something moves.
         if self.playing || self.palette.preview.is_some() || !self.busy.is_empty() || self.palette.loading.is_some() {

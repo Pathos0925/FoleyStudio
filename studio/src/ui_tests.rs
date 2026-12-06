@@ -61,6 +61,42 @@ fn drag(h: &mut Harness<'_, App>, from: Pos2, to: Pos2, modifiers: Modifiers) {
     h.step();
 }
 
+/// A drag with another mouse button than the main one.
+fn drag_button(h: &mut Harness<'_, App>, which: PointerButton, from: Pos2, to: Pos2) {
+    let press = |h: &Harness<'_, App>, pos: Pos2, pressed: bool| h.event(Event::PointerButton { pos, button: which, pressed, modifiers: Modifiers::NONE });
+    h.hover_at(from);
+    h.step();
+    press(h, from, true);
+    h.step();
+    for i in 1..=8 {
+        h.hover_at(from + (to - from) * (i as f32 / 8.0));
+        h.step();
+    }
+    press(h, to, false);
+    h.step();
+    h.step();
+}
+
+/// A four-second tone, as a long recording for the palette.
+fn tone_file(dir: &std::path::Path) -> PathBuf {
+    let tone = crate::audio::AudioData { rate: 48000, channels: vec![(0..4 * 48000).map(|i| (i as f32 * 0.05).sin() * 0.25).collect()] };
+    let path = dir.join("tone.wav");
+    std::fs::write(&path, crate::wav::wav_of(&tone, 0.0, 4.0, 16, 0.0, 0.0, 1.0).0).unwrap();
+    path
+}
+
+/// The buttons showing `icon`, left to right.
+fn icon_buttons(h: &Harness<'_, App>, icon: crate::theme::Icon) -> Vec<Pos2> {
+    use egui_kittest::kittest::Queryable;
+    let mut v: Vec<Pos2> = h.query_all_by_label(&icon.0.to_string()).map(|n| n.rect().center()).collect();
+    v.sort_by(|a, b| a.x.total_cmp(&b.x));
+    v
+}
+
+fn notice(app: &App) -> String {
+    app.notice.as_ref().map(|n| n.text.clone()).unwrap_or_default()
+}
+
 fn clip_id(app: &App, name: &str) -> String {
     app.p.clips.iter().find(|c| c.name == name).unwrap().id.clone()
 }
@@ -537,6 +573,346 @@ fn gui_play_with_sound_in_blender() {
         assert_eq!(h.state().blender.playing, i % 2 == 0, "Blender follows");
     }
     let _ = child.kill();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// Ctrl+Z and Ctrl+Y (and the header's buttons) take changes back and make them again: a sound
+/// moved, a cue added, sounds deleted, a pick placed to fill In–Out.
+#[test]
+fn undo_and_redo() {
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-undo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), "{\"link_port\": 7917}").unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv"), dir.join("SphereBounceRender.foleyrec.zip")];
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video and the export's two sounds", |a| a.has_video() && a.p.clips.len() == 2);
+    h.run_steps(3);
+    let fps = h.state().p.fps;
+    let undo = |h: &mut Harness<'_, App>| {
+        h.key_press_modifiers(Modifiers::CTRL, Key::Z);
+        h.step();
+    };
+    let redo = |h: &mut Harness<'_, App>| {
+        h.key_press_modifiers(Modifiers::CTRL, Key::Y);
+        h.step();
+    };
+
+    // The export's sounds arriving is a step too; from here on, count from a clean slate.
+    {
+        let a = h.state_mut();
+        a.history.reset(&a.p);
+    }
+    undo(&mut h);
+    assert_eq!(h.state().p.clips.len(), 2, "nothing to undo yet");
+    assert_eq!(notice(h.state()), "Nothing to undo.");
+
+    // A sound dragged along the timeline: one step, however many frames it passed.
+    let take2 = clip_id(h.state(), "Take 2");
+    let start = h.state().p.clip(&take2).unwrap().start_ms;
+    let r = h.state().clip_rect(&take2).unwrap();
+    let dx = h.state().timeline_x(5.0 / fps) - h.state().timeline_x(0.0);
+    drag(&mut h, r.center(), r.center() + vec2(dx, 0.0), Modifiers::NONE);
+    let moved = h.state().p.clip(&take2).unwrap().start_ms;
+    assert!(moved > start);
+    undo(&mut h);
+    assert_eq!(h.state().p.clip(&take2).unwrap().start_ms, start, "back where it was");
+    assert_eq!(notice(h.state()), "Undid moving “Take 2”.");
+    undo(&mut h);
+    assert_eq!(notice(h.state()), "Nothing to undo.", "the drag was one step");
+    redo(&mut h);
+    assert_eq!(h.state().p.clip(&take2).unwrap().start_ms, moved, "and moved again");
+    assert_eq!(notice(h.state()), "Redid moving “Take 2”.");
+
+    // A cue, then both sounds deleted; undone in turn, the sounds come back selected.
+    h.state_mut().seek_frame(24);
+    h.key_press(Key::M);
+    h.step();
+    assert_eq!(h.state().p.cue_count(), 1);
+    h.key_press_modifiers(Modifiers::CTRL, Key::A);
+    h.step();
+    h.key_press(Key::Delete);
+    h.step();
+    assert!(h.state().p.clips.is_empty());
+    undo(&mut h);
+    assert_eq!(h.state().p.clips.len(), 2);
+    assert_eq!(h.state().p.selected_clips().len(), 2, "selected as they were");
+    assert_eq!(h.state().p.clip(&take2).unwrap().start_ms, moved);
+    undo(&mut h);
+    assert_eq!(h.state().p.cue_count(), 0);
+    // Ctrl+Shift+Z is redo as well.
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::Z);
+    h.step();
+    assert_eq!(h.state().p.cue_count(), 1);
+
+    // The buttons above the timeline do the same.
+    let (u, r) = (icon_buttons(&h, crate::theme::I_UNDO), icon_buttons(&h, crate::theme::I_REDO));
+    assert_eq!((u.len(), r.len()), (1, 1), "one of each: {u:?} {r:?}");
+    assert!(u[0].x < r[0].x, "undo left of redo");
+    click(&mut h, u[0], Modifiers::NONE);
+    assert_eq!(h.state().p.cue_count(), 0, "the Undo button");
+    assert_eq!((icon_buttons(&h, crate::theme::I_UNDO), icon_buttons(&h, crate::theme::I_REDO)), (u.clone(), r.clone()), "the buttons stay put while labels change");
+    click(&mut h, r[0], Modifiers::NONE);
+    assert_eq!(h.state().p.cue_count(), 1, "the Redo button");
+    click(&mut h, r[0], Modifiers::NONE);
+    assert!(h.state().p.clips.is_empty(), "redo again: the sounds are deleted again");
+    click(&mut h, r[0], Modifiers::NONE);
+    assert!(h.state().p.clips.is_empty(), "nothing more to redo");
+    undo(&mut h);
+    assert_eq!(h.state().p.clips.len(), 2);
+
+    // A change of text (a name) is a step as well.
+    {
+        let a = h.state_mut();
+        let i = a.p.clip_index(&take2).unwrap();
+        a.p.clips[i].name = "Thud".into();
+        a.edited();
+    }
+    undo(&mut h);
+    assert_eq!(h.state().p.clip(&take2).unwrap().name, "Take 2");
+    assert_eq!(notice(h.state()), "Undid renaming “Thud”.");
+    redo(&mut h);
+    assert_eq!(h.state().p.clip(&take2).unwrap().name, "Thud");
+
+    // A pick placed to fill In–Out: undo takes the sound away and brings In and Out back.
+    h.state_mut().load_palette_sounds(vec![tone_file(&data)]);
+    wait(&mut h, "the spectrogram", |a| a.palette.spec.is_some());
+    h.state_mut().seek_frame(24);
+    h.key_press(Key::I);
+    h.step();
+    h.state_mut().seek_frame(35);
+    h.key_press(Key::O);
+    h.step();
+    assert!(h.state().palette.sel.is_some(), "a pick as long as the range");
+    h.key_press(Key::Enter);
+    h.step();
+    assert_eq!(h.state().p.clips.len(), 3);
+    assert!(h.state().p.mark.is_none());
+    undo(&mut h);
+    let a = h.state();
+    assert_eq!(a.p.clips.len(), 2);
+    assert_eq!(a.p.mark.map(|m| (m.in_ms, m.out_ms)), Some((Some(1000.0), Some(1500.0))), "In and Out are back");
+    assert!(notice(a).starts_with("Undid adding “tone "), "{}", notice(a));
+    redo(&mut h);
+    assert_eq!(h.state().p.clips.len(), 3);
+    assert!(h.state().p.mark.is_none());
+
+    // The draft that is kept is the state undone to.
+    undo(&mut h);
+    std::thread::sleep(Duration::from_millis(500));
+    h.step();
+    std::thread::sleep(Duration::from_millis(300));
+    let drafts: Vec<_> = std::fs::read_dir(data.join("drafts")).unwrap().flatten().collect();
+    let draft: serde_json::Value = serde_json::from_slice(&std::fs::read(drafts[0].path()).unwrap()).unwrap();
+    assert_eq!(draft["editor"]["clips"].as_array().unwrap().len(), 2);
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// The palette's own playhead: Shift+Space plays the recording from it and pauses it there
+/// (without a video, and without touching one), the right mouse button slides it, and so does
+/// the ruler under the spectrogram.
+#[test]
+fn palette_playhead() {
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-playhead-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), "{\"link_port\": 7919}").unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(move |cc| App::new(cc, Vec::new()));
+    h.state_mut().load_palette_sounds(vec![tone_file(&data)]);
+    wait(&mut h, "the spectrogram", |a| a.palette.spec.is_some());
+    h.run_steps(2);
+    let panel = h.state().palette.rect.expect("palette drawn");
+    // The spectrogram is the bottom 150 px of the panel (its last 16 px the ruler), inside 8 / 6 px margins.
+    let (left, right, bottom) = (panel.left() + 8.0, panel.right() - 8.0, panel.bottom() - 6.0);
+    let (y, ruler_y) = (bottom - 75.0, bottom - 8.0);
+    let sx = |t: f64| left + (t / 4.0) as f32 * (right - left);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    assert_eq!(h.state().palette.cursor, 0.0);
+
+    // A pick, made with the left button as before.
+    drag(&mut h, pos2(sx(0.5), y), pos2(sx(1.0), y), Modifiers::NONE);
+    let pick = h.state().palette.sel.expect("a pick");
+
+    // The right button slides the playhead: it follows the pointer and the pick stays as it is.
+    h.hover_at(pos2(sx(1.5), y));
+    h.step();
+    h.event(Event::PointerButton { pos: pos2(sx(1.5), y), button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    assert!(h.state().palette.scrubbing());
+    assert!(near(h.state().palette.cursor, 1.5), "the playhead jumps to the press: {}", h.state().palette.cursor);
+    h.hover_at(pos2(sx(2.0), y));
+    h.step();
+    assert!(near(h.state().palette.cursor, 2.0), "and follows the pointer: {}", h.state().palette.cursor);
+    h.event(Event::PointerButton { pos: pos2(sx(2.0), y), button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    assert!(!h.state().palette.scrubbing());
+    assert_eq!(h.state().palette.sel, Some(pick), "the pick is untouched");
+    drag_button(&mut h, PointerButton::Secondary, pos2(sx(2.0), y), pos2(sx(3.0), y));
+    assert!(near(h.state().palette.cursor, 3.0), "slid to 3 s: {}", h.state().palette.cursor);
+    assert_eq!(h.state().palette.sel, Some(pick));
+
+    // Shift+Space plays the recording from the playhead, which moves along; again pauses it there.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
+    h.step();
+    assert!(h.state().palette.playing());
+    wait(&mut h, "the playhead to move with the sound", |a| a.palette.cursor > 3.1);
+    let at = h.state().palette.cursor;
+    assert!(h.state().palette.playing() && at < 4.0, "still playing, at {at}");
+    assert!(!h.state().playing, "the video's own transport is not involved");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
+    h.step();
+    let paused = h.state().palette.cursor;
+    assert!(!h.state().palette.playing() && paused >= at && paused < 4.0, "paused at {paused}");
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    assert_eq!(h.state().palette.cursor, paused, "and stays there");
+
+    // The play button in the palette's bar is the same thing; left alone, it plays to the end and stops.
+    let play = icon_buttons(&h, crate::theme::I_PLAY);
+    let in_bar: Vec<Pos2> = play.into_iter().filter(|p| panel.contains(*p)).collect();
+    assert!(!in_bar.is_empty(), "a play button in the palette");
+    click(&mut h, in_bar[0], Modifiers::NONE);
+    assert!(h.state().palette.playing(), "the bar's play button");
+    wait(&mut h, "the recording to play out", |a| !a.palette.playing());
+    assert!(near(h.state().palette.cursor, 4.0), "the playhead ends at the end: {}", h.state().palette.cursor);
+    // From the end, Play starts over.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
+    h.step();
+    assert!(h.state().palette.playing() && h.state().palette.cursor < 0.5);
+    // Sliding the playhead takes it out of the playback's hands.
+    drag(&mut h, pos2(sx(2.5), ruler_y), pos2(sx(1.25), ruler_y), Modifiers::NONE);
+    assert!(!h.state().palette.playing(), "a slide stops the playback");
+    assert!(near(h.state().palette.cursor, 1.25), "the ruler slides it with the left button too: {}", h.state().palette.cursor);
+    assert_eq!(h.state().palette.sel, Some(pick), "and makes no pick");
+
+    // P still previews the pick, from its start, without moving the playhead.
+    h.key_press(Key::P);
+    h.step();
+    let a = h.state();
+    assert!(a.palette.preview.is_some() && !a.palette.playing());
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    assert!(near(h.state().palette.cursor, 1.25));
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// The Rows menu over the timeline: how many rows of sounds there are, and which group is on
+/// which; a group's card chooses its row too.
+#[test]
+fn timeline_rows() {
+    use crate::ui_timeline::{CUE_ZONE, LANE, TICKS};
+    use egui_kittest::kittest::{By, Queryable};
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-rows-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), "{\"link_port\": 7921}").unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv"), dir.join("SphereBounceRender.foleyrec.zip")];
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video and the export's two sounds", |a| a.has_video() && a.p.clips.len() == 2);
+    // Two groups, a sound in each, apart in time: by itself the timeline needs one row for them.
+    let (take1, take2) = (clip_id(h.state(), "Take 1"), clip_id(h.state(), "Take 2"));
+    {
+        let a = h.state_mut();
+        let events = a.p.groups[0].id.clone();
+        let hits = a.p.add_group(Some("Hits"));
+        for c in &mut a.p.clips {
+            c.set_trim(0.0, if c.id == take1 { 1500.0 } else { 0.0 }); // both about half a second
+            c.group = if c.id == take1 { events.clone() } else { hits.clone() };
+            c.start_ms = if c.id == take1 { 0.0 } else { 1000.0 };
+        }
+        a.p.active = Some(events);
+        a.history.reset(&a.p);
+    }
+    h.run_steps(3);
+    let rows_shown = |a: &App| ((a.tl.rect.height() - CUE_ZONE - TICKS) / LANE).round() as usize;
+    let row_of = |a: &App, id: &str| ((a.clip_rect(id).unwrap().top() - a.tl.rect.top() - CUE_ZONE) / LANE).floor() as usize;
+    assert_eq!((h.state().p.rows, rows_shown(h.state())), (0, 1));
+    assert_eq!((row_of(h.state(), &take1), row_of(h.state(), &take2)), (0, 0));
+
+    // The numbered row buttons showing `label`, top to bottom: in the menu (left of the side panel) or on a group's card.
+    let side = 1440.0 - 384.0;
+    let numbers = |h: &Harness<'_, App>, label: &str, in_menu: bool| -> Vec<Pos2> {
+        let buttons = By::new().label(label).role(egui::accesskit::Role::Button);
+        let mut v: Vec<Pos2> = h.query_all(buttons).map(|n| n.rect().center()).filter(|p| (p.x < side) == in_menu).collect();
+        v.sort_by(|a, b| a.y.total_cmp(&b.y));
+        v
+    };
+
+    // Rows › Set by hand: a row per group to begin with, each group on its own.
+    let rows_button = h.get_by_label_contains("Rows").rect().center();
+    click(&mut h, rows_button, Modifiers::NONE);
+    h.run_steps(3);
+    let by_hand = h.get_by_label("Set by hand").rect().center();
+    click(&mut h, by_hand, Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!((h.state().p.rows, rows_shown(h.state())), (2, 2));
+    assert_eq!((row_of(h.state(), &take1), row_of(h.state(), &take2)), (0, 1));
+    // + adds a row; the menu stays open, so Hits can go straight onto it.
+    let plus = h.get_by_label("+").rect().center();
+    click(&mut h, plus, Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!((h.state().p.rows, rows_shown(h.state())), (3, 3));
+    let threes = numbers(&h, "3", true);
+    assert_eq!(threes.len(), 3, "Events, Hits and the sounds in no group: {threes:?}");
+    click(&mut h, threes[1], Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().p.groups[1].row, 2);
+    assert_eq!((row_of(h.state(), &take1), row_of(h.state(), &take2)), (0, 2));
+    // Two sounds overlapping on one row share its height.
+    let ones = numbers(&h, "1", true);
+    click(&mut h, ones[1], Modifiers::NONE);
+    {
+        let a = h.state_mut();
+        a.p.clips.iter_mut().for_each(|c| c.start_ms = 0.0);
+        a.changed();
+    }
+    h.run_steps(3);
+    let (a, b) = (h.state().clip_rect(&take1).unwrap(), h.state().clip_rect(&take2).unwrap());
+    assert_eq!((row_of(h.state(), &take1), row_of(h.state(), &take2)), (0, 0));
+    assert!(a.height() < LANE / 2.0 && b.height() < LANE / 2.0 && !a.intersects(b), "a strip each: {a:?} {b:?}");
+
+    // A click elsewhere closes the menu. The highlighted group's card has its row as well.
+    click(&mut h, pos2(700.0, 892.0), Modifiers::NONE);
+    h.run_steps(3);
+    assert!(numbers(&h, "3", true).is_empty(), "the menu is closed");
+    let card = numbers(&h, "2", false);
+    assert_eq!(card.len(), 1, "the highlighted group's Row: {card:?}");
+    click(&mut h, card[0], Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().p.groups[0].row, 1);
+    assert_eq!((row_of(h.state(), &take1), row_of(h.state(), &take2)), (1, 0));
+
+    // Each of these is a step to undo, and the draft keeps the rows.
+    h.key_press_modifiers(Modifiers::CTRL, Key::Z);
+    h.step();
+    assert_eq!(notice(h.state()), "Undid moving the group “Events” to another row.");
+    assert_eq!(h.state().p.groups[0].row, 0);
+    std::thread::sleep(Duration::from_millis(500));
+    h.step();
+    std::thread::sleep(Duration::from_millis(300));
+    let drafts: Vec<_> = std::fs::read_dir(data.join("drafts")).unwrap().flatten().collect();
+    let draft: serde_json::Value = serde_json::from_slice(&std::fs::read(drafts[0].path()).unwrap()).unwrap();
+    assert_eq!(draft["editor"]["rows"]["count"], 3);
+    for _ in 0..5 {
+        h.key_press_modifiers(Modifiers::CTRL, Key::Z);
+        h.step();
+    }
+    assert_eq!(h.state().p.rows, 0, "back to rows made by the timeline itself");
     drop(h);
     let _ = std::fs::remove_dir_all(&data);
 }

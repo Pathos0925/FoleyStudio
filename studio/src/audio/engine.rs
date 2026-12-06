@@ -25,7 +25,18 @@ enum Cmd {
     PreviewClip(Option<PlayClip>),
     Preview { seq: u64, clip: Option<PlayClip> },
     PreviewGain(f32),
+    Scrub { audio: Arc<AudioData>, at: f64, gain: f32 },
+    ScrubEnd,
 }
+
+/// Sliding over a recording by hand is heard as short grains of it, each from where the hand is
+/// then and at the recording's own pitch (so a sound stays recognisable however fast the hand
+/// moves, and backwards too). A grain lasts this long if the hand stops...
+const GRAIN_S: f64 = 0.16;
+/// ...and gives way to the next no sooner than this, so sliding is heard as sound, not as a buzz.
+const GRAIN_HOP_S: f64 = 0.04;
+/// Grains fade in and out, and into each other, over this long.
+const GRAIN_FADE_S: f64 = 0.012;
 
 /// Things the callback hands to the housekeeping thread: buffers to free (never freed in the
 /// callback) and requests to repaint the UI.
@@ -76,6 +87,50 @@ struct Standalone {
     t: f64,
 }
 
+/// A recording being slid over by hand (see `GRAIN_S`).
+struct Scrub {
+    audio: Arc<AudioData>,
+    gain: f32,
+    /// Where the hand is, in recording seconds, and whether it has moved since the last grain began.
+    target: f64,
+    moved: bool,
+    /// The grain sounding, and the one before it fading out under it.
+    grains: [Option<Standalone>; 2],
+    /// The hand let go: what sounds is played out, then this is done.
+    ending: bool,
+}
+
+impl Scrub {
+    fn mix(&mut self, out: &mut [f32], channels: usize, rate_hz: u32, block_s: f64) {
+        let ready = self.grains[0].as_ref().is_none_or(|g| g.t >= GRAIN_HOP_S);
+        if self.moved && ready {
+            self.moved = false;
+            let mut old = self.grains[0].take();
+            if let Some(g) = &mut old {
+                // It gives way to the new grain: faded out from here, unless it is ending already.
+                if g.t < g.clip.kept_s - GRAIN_FADE_S {
+                    g.clip.kept_s = g.t + GRAIN_FADE_S;
+                }
+            }
+            self.grains[1] = old; // (the one before that has ended: a hop is longer than a fade)
+            let clip = PlayClip { audio: self.audio.clone(), start_s: 0.0, head_s: self.target.max(0.0), kept_s: GRAIN_S, pitch: 1.0, gain: self.gain, fade_in_s: GRAIN_FADE_S, fade_out_s: GRAIN_FADE_S };
+            self.grains[0] = Some(Standalone { clip, t: 0.0 });
+        }
+        for slot in &mut self.grains {
+            let Some(g) = slot else { continue };
+            g.clip.gain = self.gain;
+            mix_into(std::slice::from_ref(&g.clip), out, channels, rate_hz, g.t, 1.0);
+            g.t += block_s;
+            if g.t >= g.clip.end_s() {
+                *slot = None; // (not the last holder of the audio: nothing is freed here)
+            }
+        }
+    }
+    fn done(&self) -> bool {
+        self.ending && !self.moved && self.grains.iter().all(Option::is_none)
+    }
+}
+
 struct Mixer {
     rx: Receiver<Cmd>,
     chores: Sender<Chore>,
@@ -84,6 +139,7 @@ struct Mixer {
     video: Vec<PlayClip>,
     preview_clip: Option<PlayClip>,
     standalone: Option<Standalone>,
+    scrub: Option<Scrub>,
     preview_gain: f32,
     seq: u64,
     preview_seq: u64,
@@ -141,6 +197,23 @@ impl Mixer {
                     s.clip.gain = g;
                 }
             }
+            Cmd::Scrub { audio, at, gain } => match &mut self.scrub {
+                Some(s) if Arc::ptr_eq(&s.audio, &audio) => {
+                    s.gain = gain;
+                    s.moved |= s.ending || at != s.target;
+                    s.target = at;
+                    s.ending = false;
+                }
+                _ => {
+                    let old = self.scrub.replace(Scrub { audio, gain, target: at, moved: true, grains: [None, None], ending: false });
+                    let _ = self.chores.send(Chore::Audio(old.map(|s| s.audio)));
+                }
+            },
+            Cmd::ScrubEnd => {
+                if let Some(s) = &mut self.scrub {
+                    s.ending = true; // (a grain still owed for its last move is played first)
+                }
+            }
         }
     }
 
@@ -184,6 +257,13 @@ impl Mixer {
         if preview_ended {
             let old = self.standalone.take();
             let _ = self.chores.send(Chore::Clip(old.map(|s| s.clip)));
+        }
+        if let Some(s) = &mut self.scrub {
+            s.mix(out, channels, rate_hz, block_s);
+            if s.done() {
+                let old = self.scrub.take();
+                let _ = self.chores.send(Chore::Audio(old.map(|s| s.audio)));
+            }
         }
         if let Some(mut p) = self.published.try_lock() {
             // Only once the callback has seen the UI's latest change does what it says count;
@@ -252,6 +332,7 @@ impl Engine {
             video: Vec::new(),
             preview_clip: None,
             standalone: None,
+            scrub: None,
             preview_gain: 1.0,
             seq: 0,
             preview_seq: 0,
@@ -367,6 +448,16 @@ impl Engine {
         let p = self.published.lock();
         p.preview_pos.map(|t| (t + p.ahead()).min(p.preview_end))
     }
+
+    /// A hand sliding over a recording is at `at_s` now: a short bit of it from there is heard.
+    /// Call it again as the hand moves, and `end_scrub` when it lets go.
+    pub fn scrub(&self, audio: Arc<AudioData>, at_s: f64, gain: f32) {
+        let _ = self.tx.send(Cmd::Scrub { audio, at: at_s, gain });
+    }
+
+    pub fn end_scrub(&self) {
+        let _ = self.tx.send(Cmd::ScrubEnd);
+    }
 }
 
 /// Keeps a sound card stream running; while there is none, runs the silent clock and tries
@@ -469,4 +560,71 @@ where
             None,
         )
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mixer on its own, rendered by hand: 48 kHz mono, 10 ms a block.
+    fn mixer() -> (Sender<Cmd>, Mixer) {
+        let (tx, rx) = unbounded();
+        let (chores, chore_rx) = unbounded::<Chore>();
+        std::mem::forget(chore_rx); // nobody listens: sends still succeed
+        let published = Arc::new(Mutex::new(Published { seq: 0, playing: false, pos: 0.0, rate: 1.0, stop_at: f64::INFINITY, stamp: Instant::now(), block_s: 0.01, preview_seq: 0, preview_pos: None, preview_end: 0.0, shown: 0.0 }));
+        let mixer = Mixer { rx, chores, published, clips: Arc::new(Vec::new()), video: Vec::new(), preview_clip: None, standalone: None, scrub: None, preview_gain: 1.0, seq: 0, preview_seq: 0, playing: false, pos: 0.0, rate: 1.0, stop_at: f64::INFINITY };
+        (tx, mixer)
+    }
+    fn block(m: &mut Mixer) -> Vec<f32> {
+        let mut out = vec![0f32; 480];
+        m.render(&mut out, 1, 48000);
+        out
+    }
+
+    #[test]
+    fn sliding_over_a_recording_plays_what_is_under_the_hand() {
+        // Two seconds: +0.5 all through the first, -0.5 all through the second.
+        let audio = Arc::new(AudioData { rate: 48000, channels: vec![(0..96000).map(|i| if i < 48000 { 0.5 } else { -0.5 }).collect()] });
+        let (tx, mut m) = mixer();
+        assert!(block(&mut m).iter().all(|v| *v == 0.0), "silent before");
+
+        // The hand comes down in the first second: that is heard, faded in.
+        tx.send(Cmd::Scrub { audio: audio.clone(), at: 0.5, gain: 1.0 }).unwrap();
+        let first = block(&mut m);
+        assert_eq!(first[0], 0.0, "a grain starts from silence");
+        block(&mut m);
+        assert!(block(&mut m).iter().all(|v| (*v - 0.5).abs() < 1e-6), "then the recording at full level");
+
+        // It slides into the second second: the sound follows within a few blocks, without a jump.
+        tx.send(Cmd::Scrub { audio: audio.clone(), at: 1.5, gain: 1.0 }).unwrap();
+        let mut last = 0.5f32;
+        let mut heard = Vec::new();
+        for _ in 0..8 {
+            for v in block(&mut m) {
+                assert!((v - last).abs() < 0.01, "no click while one grain gives way to the next ({last} to {v})");
+                last = v;
+                heard.push(v);
+            }
+        }
+        assert!(heard.iter().any(|v| (*v + 0.5).abs() < 1e-6), "the second second is heard");
+
+        // The hand stays where it is: its grain plays out and it goes quiet.
+        for _ in 0..30 {
+            block(&mut m);
+        }
+        assert!(block(&mut m).iter().all(|v| *v == 0.0), "quiet once the hand is still");
+        assert!(m.scrub.is_some(), "but still held");
+
+        // It moves again, then lets go: the grain is played out, and the scrub is over.
+        tx.send(Cmd::Scrub { audio: audio.clone(), at: 0.25, gain: 0.5 }).unwrap();
+        tx.send(Cmd::ScrubEnd).unwrap();
+        block(&mut m);
+        block(&mut m);
+        assert!(block(&mut m).iter().all(|v| (*v - 0.25).abs() < 1e-6), "the last grain, at the gain asked for");
+        for _ in 0..30 {
+            block(&mut m);
+        }
+        assert!(m.scrub.is_none(), "over once it has played out");
+        assert!(block(&mut m).iter().all(|v| *v == 0.0));
+    }
 }

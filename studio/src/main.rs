@@ -9,6 +9,7 @@ mod blender;
 mod audio;
 mod ffmpeg;
 mod formats;
+mod history;
 mod link;
 mod live;
 mod model;

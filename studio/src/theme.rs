@@ -73,6 +73,7 @@ pub const I_TARGET: Icon = Icon('\u{E81D}', "⌖");
 pub const I_LINK: Icon = Icon('\u{E71B}', "🔗");
 pub const I_HIDE: Icon = Icon('\u{ED1A}', "◌");
 pub const I_UNDO: Icon = Icon('\u{E7A7}', "↶");
+pub const I_REDO: Icon = Icon('\u{E7A6}', "↷");
 pub const I_SPECTRUM: Icon = Icon('\u{E9D9}', "▥");
 
 static HAVE_ICONS: AtomicBool = AtomicBool::new(false);

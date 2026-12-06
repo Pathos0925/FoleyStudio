@@ -138,7 +138,7 @@ impl Attach {
 
 /// A mix speaker: event groups routed to it are mixed into one sound on one speaker in Blender.
 /// Non-destructive: the sounds stay as they are here; the mix is rendered again when they change.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Bus {
     pub id: String,
     pub name: String,
@@ -160,7 +160,7 @@ pub struct Cue {
     pub label: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub id: String,
     pub name: String,
@@ -176,6 +176,9 @@ pub struct Group {
     pub attach: Option<Attach>,
     /// The mix speaker its sounds go to (`""`: each sound is a speaker of its own).
     pub bus: String,
+    /// The timeline row its sounds are on, counted from 0, when the rows are set by hand
+    /// (`Project::rows`). Past the last row, it is on the last one.
+    pub row: usize,
 }
 
 // ------------------------------------------------------------------ sounds
@@ -196,6 +199,14 @@ pub struct Sound {
     pub hash: String,
 }
 
+/// Two sounds are the same if they are the same file (which lets undo tell whether a sound changed).
+impl PartialEq for Sound {
+    fn eq(&self, other: &Sound) -> bool {
+        self.hash == other.hash && self.file_name == other.file_name
+    }
+}
+impl Eq for Sound {}
+
 impl Sound {
     /// Decodes a sound file. Slow for long files: call off the UI thread.
     pub fn decode(bytes: Arc<Vec<u8>>, file_name: &str) -> Result<Arc<Sound>, String> {
@@ -215,7 +226,7 @@ impl Sound {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Clip {
     pub id: String,
     pub name: String,
@@ -365,6 +376,19 @@ pub struct Playback {
 
 // ------------------------------------------------------------------ the project
 
+/// The first lane free at `start` (`ends`: where the last sound on each lane ends), opening a
+/// new one if there is room for it; with none free and no room, the last.
+fn free_lane(ends: &mut Vec<f64>, start: f64, most: usize) -> usize {
+    match ends.iter().position(|&e| e <= start) {
+        Some(l) => l,
+        None if ends.len() < most => {
+            ends.push(0.0);
+            ends.len() - 1
+        }
+        None => most - 1,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct VideoFile {
     pub path: PathBuf,
@@ -382,7 +406,21 @@ pub struct Mark {
     pub out_ms: Option<f64>,
 }
 
+/// Rows the timeline makes by itself (`Project::rows` 0) so that overlapping sounds stay apart.
 pub const MAX_LANES: usize = 4;
+/// The most rows that can be asked for.
+pub const MAX_ROWS: usize = 12;
+/// Sounds that overlap on a row set by hand share its height, as up to this many strips.
+pub const MAX_STRIPS: usize = 3;
+
+/// Where a sound is drawn on the timeline: its row, and the strip of that row (`strip` of
+/// `strips`; 0 of 1 when it has the row's whole height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub row: usize,
+    pub strip: usize,
+    pub strips: usize,
+}
 
 pub struct Project {
     pub video: Option<VideoFile>,
@@ -407,6 +445,11 @@ pub struct Project {
     pub dirty: bool,
     /// Mix speakers (see `Bus`).
     pub buses: Vec<Bus>,
+    /// How many rows of sounds the timeline has, each group on the row chosen for it
+    /// (`Group::row`). 0: as many as it takes (up to `MAX_LANES`), sounds going wherever they fit.
+    pub rows: usize,
+    /// The row of the sounds that are in no group (with `rows` set).
+    pub loose_row: usize,
 }
 
 impl Default for Project {
@@ -427,6 +470,8 @@ impl Default for Project {
             mark: None,
             dirty: false,
             buses: Vec::new(),
+            rows: 0,
+            loose_row: 0,
         }
     }
 }
@@ -510,7 +555,7 @@ impl Project {
     pub fn add_group(&mut self, name: Option<&str>) -> String {
         let n = self.groups.len();
         let name = name.map(str::trim).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("Group {}", n + 1));
-        let g = Group { id: group_id(), name, color: GROUP_COLORS[n % GROUP_COLORS.len()], cues: Vec::new(), mixdown: false, muted: false, hidden: false, attach: None, bus: String::new() };
+        let g = Group { id: group_id(), name, color: GROUP_COLORS[n % GROUP_COLORS.len()], cues: Vec::new(), mixdown: false, muted: false, hidden: false, attach: None, bus: String::new(), row: n };
         let id = g.id.clone();
         self.groups.push(g);
         self.active = Some(id.clone());
@@ -630,25 +675,57 @@ impl Project {
         let tin = c.trim_in_ms;
         c.set_trim(tin, out);
     }
-    /// Which row each sound goes on, so overlapping sounds do not hide each other.
-    pub fn clip_lanes(&self) -> (HashMap<String, usize>, usize) {
+    /// The row a group's sounds are on (`group` empty or gone: the sounds in no group), with the
+    /// rows set by hand.
+    pub fn row_of(&self, group: &str) -> usize {
+        self.group(group).map_or(self.loose_row, |g| g.row).min(self.rows.saturating_sub(1))
+    }
+    /// Sets how many rows the timeline has (0: by itself).
+    pub fn set_rows(&mut self, rows: usize) {
+        self.rows = rows.min(MAX_ROWS);
+    }
+    /// Where each sound is drawn, and how many rows there are.
+    ///
+    /// By itself (`rows` 0): sounds go on the first row that is free, so overlapping sounds do
+    /// not hide each other. Set by hand: a sound is on its group's row, and sounds overlapping
+    /// there share the row's height as strips.
+    pub fn clip_places(&self) -> (HashMap<String, Place>, usize) {
         let mut order: Vec<&Clip> = self.clips.iter().collect();
         order.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
-        let mut ends: Vec<f64> = Vec::new();
-        let mut lanes = HashMap::new();
-        for c in order {
-            let lane = match ends.iter().position(|&e| e <= c.start_ms) {
-                Some(l) => l,
-                None if ends.len() < MAX_LANES => {
-                    ends.push(0.0);
-                    ends.len() - 1
-                }
-                None => MAX_LANES - 1,
-            };
-            ends[lane] = c.end_ms();
-            lanes.insert(c.id.clone(), lane);
+        let mut places = HashMap::new();
+        if self.rows == 0 {
+            let mut ends: Vec<f64> = Vec::new();
+            for c in order {
+                let row = free_lane(&mut ends, c.start_ms, MAX_LANES);
+                ends[row] = c.end_ms();
+                places.insert(c.id.clone(), Place { row, strip: 0, strips: 1 });
+            }
+            return (places, ends.len());
         }
-        (lanes, ends.len())
+        for row in 0..self.rows {
+            // Runs of sounds that overlap (each touching the one before): a run shares the row.
+            let mut run: Vec<(&Clip, usize)> = Vec::new();
+            let mut ends: Vec<f64> = Vec::new();
+            let mut run_end = f64::NEG_INFINITY;
+            let mut close = |run: &mut Vec<(&Clip, usize)>, ends: &mut Vec<f64>| {
+                for (c, strip) in run.drain(..) {
+                    places.insert(c.id.clone(), Place { row, strip, strips: ends.len() });
+                }
+                ends.clear();
+            };
+            for c in order.iter().copied().filter(|c| self.row_of(&c.group) == row) {
+                if c.start_ms >= run_end {
+                    close(&mut run, &mut ends);
+                    run_end = f64::NEG_INFINITY;
+                }
+                let strip = free_lane(&mut ends, c.start_ms, MAX_STRIPS);
+                ends[strip] = ends[strip].max(c.end_ms());
+                run_end = run_end.max(c.end_ms());
+                run.push((c, strip));
+            }
+            close(&mut run, &mut ends);
+        }
+        (places, self.rows)
     }
     /// What the mixer plays: every sound that is not muted.
     pub fn play_clips(&self) -> Vec<PlayClip> {
