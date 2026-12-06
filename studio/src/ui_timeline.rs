@@ -1,9 +1,15 @@
 //! The timeline: the video's waveform, cues, sounds as blocks on rows, In / Out, the playhead.
 //! The rows are made as sounds overlap, or there are as many as chosen with each group on its own
 //! (the Rows menu, `App::rows_menu`).
-//! Click or drag to scrub, drag a sound to move it, drag its edge to trim, Ctrl+click or a
-//! Ctrl+drag box to select several, Shift+drag to mark a range, scroll to zoom, middle-drag,
-//! Alt+drag or Shift+scroll to pan, double-click to see everything.
+//! Click or drag (with either button) to scrub, drag a sound to move it, drag its edge to trim,
+//! Shift+drag a box to select several (Ctrl+drag on empty timeline adds to the selection,
+//! Ctrl+click adds or takes out one), Ctrl+Shift+drag to mark a range, scroll to zoom,
+//! middle-drag, Alt+drag or Shift+scroll to pan, double-click to see everything.
+//!
+//! Top to bottom it is a strip for the video's waveform and the cues, the rows of sounds, and
+//! the ruler. The rows scroll up and down when they do not all fit (Ctrl+scroll, the bar at
+//! their right, or a middle / Alt drag) and are as tall as asked (Alt+scroll, the Rows menu);
+//! the line under the strip drags to size it, the grip over the timeline to size the whole.
 
 use eframe::egui::{self, pos2, vec2, Align, Color32, CursorIcon, Mesh, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke};
 
@@ -11,9 +17,21 @@ use crate::app::App;
 use crate::model::*;
 use crate::theme::{self, rgb, TEAL};
 
+/// Height of the strip over the rows with the video's waveform in it, and without one.
 pub const CUE_ZONE: f32 = 82.0;
+pub const CUE_ZONE_BARE: f32 = 40.0;
+pub const CUE_ZONE_RANGE: (f32, f32) = (28.0, 260.0);
+/// Height of a row of sounds, unless set otherwise, and what it can be set to.
 pub const LANE: f32 = 26.0;
+pub const LANE_RANGE: (f32, f32) = (16.0, 120.0);
 pub const TICKS: f32 = 14.0;
+/// Sounds overlapping on a row sit one over the other, a strip each. None is thinner than this
+/// (or than about half a row, with taller rows): the row grows to hold them.
+pub const MIN_STRIP: f32 = 14.0;
+/// The least of the rows that shows, whatever the timeline's height.
+const MIN_ROWS_SHOWN: f32 = 20.0;
+/// Width of the bar that scrolls the rows, at their right.
+const SCROLL_BAR: f32 = 9.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum ClipPart {
@@ -23,28 +41,93 @@ enum ClipPart {
 }
 
 enum Drag {
-    Pan { x0: f32, view0: [f64; 2] },
+    Pan { at0: Pos2, view0: [f64; 2], scroll0: f32 },
     Scrub,
-    /// Shift+drag: an In–Out range from the frame boundary where it began.
+    /// The line between the strip of cues and the rows, to size the strip.
+    CueEdge,
+    /// The bar that scrolls the rows: where on its thumb it was taken.
+    RowScroll { grab: f32 },
+    /// Ctrl+Shift+drag: an In–Out range from the frame boundary where it began.
     Range { anchor: i64 },
     /// An In or Out bracket being dragged.
     MarkEdge { is_in: bool },
     Clip { id: String, part: ClipPart, grab_s: f64, from: (f64, f64, f64), moved: bool, group: Option<Vec<(String, i64)>> },
-    Box { a: Pos2, b: Pos2, base: Vec<String> },
+    /// A box over the sounds, from `a`: they are selected, with those in `base`. It is one only
+    /// once the pointer has gone a little way (`live`): a click selects nothing.
+    Box { a: Pos2, b: Pos2, base: Vec<String>, live: bool },
 }
 
 pub struct TimelineState {
     drag: Option<Drag>,
-    /// Where each sound was drawn, for clicking and dragging.
+    /// Where each sound was drawn, for clicking and dragging (also the ones scrolled out of sight).
     boxes: Vec<(String, Rect)>,
     /// Where the timeline was drawn last.
     pub rect: Rect,
+    /// The part of it the rows of sounds show in, and the height of the strip above them.
+    pub rows_rect: Rect,
+    pub cue_h: f32,
+    /// Each row's top (from the first row's) and height, and the height of them all.
+    pub row_tops: Vec<f32>,
+    pub row_heights: Vec<f32>,
+    pub rows_total: f32,
+    /// How far the rows are scrolled down.
+    pub scroll_y: f32,
+    /// The height to draw the timeline at, and the most it could have (see `App::plan_stage`).
+    pub height: f32,
+    pub max_height: f32,
+    /// The sound that was selected when last drawn: a new one is scrolled into sight.
+    seen_selected: Option<String>,
 }
 
 impl Default for TimelineState {
     fn default() -> Self {
-        TimelineState { drag: None, boxes: Vec::new(), rect: Rect::NOTHING }
+        TimelineState {
+            drag: None,
+            boxes: Vec::new(),
+            rect: Rect::NOTHING,
+            rows_rect: Rect::NOTHING,
+            cue_h: CUE_ZONE,
+            row_tops: Vec::new(),
+            row_heights: Vec::new(),
+            rows_total: 0.0,
+            scroll_y: 0.0,
+            height: 0.0,
+            max_height: f32::INFINITY,
+            seen_selected: None,
+        }
     }
+}
+
+/// A grip in the gap over a panel, to drag its top edge. Returns the height the drag asks for
+/// (the panel's bottom stays where it is), and whether it was double-clicked (to size itself).
+/// Start and end the drag with the same panel: the height is counted from where it began.
+pub fn resize_grip(ui: &mut egui::Ui, salt: &str, panel: Rect, tip: &str) -> (Option<f32>, bool) {
+    let grip = Rect::from_min_max(pos2(panel.left(), panel.top() - 9.0), pos2(panel.right(), panel.top()));
+    let id = ui.id().with(("grip", salt));
+    let resp = ui.interact(grip, id, Sense::click_and_drag());
+    let active = resp.hovered() || resp.dragged();
+    if active {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+    }
+    let bar = Rect::from_center_size(grip.center(), vec2(44.0, 3.0));
+    ui.painter().rect_filled(bar, 2.0, if active { TEAL } else { theme::BORDER_HI });
+    // The height it had when the button went down, plus how far the pointer has gone up since
+    // (not measured from where the panel is now: it is still settling while it is dragged).
+    let mut height = None;
+    if let Some(p) = ui.ctx().pointer_latest_pos() {
+        if resp.drag_started() {
+            let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(p);
+            ui.data_mut(|d| d.insert_temp(id, (panel.height(), from.y)));
+        }
+        if resp.dragged() {
+            if let Some((h0, y0)) = ui.data(|d| d.get_temp::<(f32, f32)>(id)) {
+                height = Some(h0 + (y0 - p.y));
+            }
+        }
+    }
+    let reset = resp.double_clicked();
+    resp.on_hover_text(tip);
+    (height, reset)
 }
 
 /// A strip of numbered buttons, one per row, the current one lit. Returns the row clicked, if
@@ -135,9 +218,43 @@ impl App {
         let about = if rows == 0 {
             format!("Each sound goes on the first row with room for it, so overlapping sounds stay apart (up to {MAX_LANES} rows).")
         } else {
-            "Each group's sounds are on the row chosen here. Sounds that overlap on a row share its height.".to_string()
+            "Each group's sounds are on the row chosen here. Where sounds overlap, they sit one over the other and the row grows to hold them.".to_string()
         };
         ui.with_layout(egui::Layout::top_down(Align::Min), |ui| ui.add(egui::Label::new(theme::dim(about).size(12.0)).wrap()));
+        // How tall a row is, and the timeline as a whole.
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Row height").size(12.5).color(theme::DIM));
+            let mut h = self.row_h();
+            ui.spacing_mut().slider_width = (ui.available_width() - 150.0).max(60.0);
+            ui.spacing_mut().interact_size.y = 18.0;
+            if ui.add(egui::Slider::new(&mut h, LANE_RANGE.0..=LANE_RANGE.1).step_by(1.0).show_value(false)).on_hover_text("How tall each row of sounds is (Alt+scroll over the timeline does the same)").changed() {
+                self.set_row_h(h);
+            }
+            let own = self.row_h() == LANE;
+            if ui.add(egui::Button::new(theme::mono(format!("{:.0} px", self.row_h())).size(12.0).color(if own { theme::DIM } else { TEAL })).frame(false)).on_hover_text("Back to the usual height").clicked() {
+                self.set_row_h(LANE);
+            }
+        });
+        let grow = self.settings.grow_rows;
+        let tip = if grow {
+            "On: a row where sounds overlap grows, so each of them keeps a height you can read; such rows are taller than the others. Click for rows that are all the same height, with overlapping sounds sharing it."
+        } else {
+            "Off: every row is the same height, and sounds that overlap on a row share it. Click to let such a row grow instead."
+        };
+        if ui.add(theme::chip("Rows grow where sounds overlap", grow)).on_hover_text(tip).clicked() {
+            self.settings.grow_rows = !grow;
+            self.settings_changed();
+        }
+        if self.settings.timeline_h.is_some() || self.settings.cue_h.is_some() {
+            let b = egui::Button::new(RichText::new("Size the timeline to its rows").size(12.5)).frame(true).fill(theme::RAISED).stroke(Stroke::new(1.0, theme::BORDER));
+            if ui.add(b).on_hover_text("Forget the heights dragged for the timeline and for the strip of cues over the rows: both size themselves again").clicked() {
+                self.settings.timeline_h = None;
+                self.settings.cue_h = None;
+                self.settings_changed();
+            }
+        }
+        let tips = "Ctrl+scroll moves the rows up and down, Alt+scroll makes them taller or lower. Drag the grip over the timeline to size it, and the line under the cues to size their strip.";
+        ui.with_layout(egui::Layout::top_down(Align::Min), |ui| ui.add(egui::Label::new(RichText::new(tips).size(11.5).color(theme::FAINT)).wrap()));
         if rows == 0 {
             return;
         }
@@ -165,6 +282,9 @@ impl App {
             Some(i) => (self.p.groups[i].name.clone(), Some(rgb(self.p.groups[i].color)), self.p.groups[i].row),
             None => ("Sounds in no group".to_string(), None, self.p.loose_row),
         };
+        // A hidden group is not on the timeline (its row is left out when it has no other).
+        let hidden = gi.is_some_and(|i| self.p.groups[i].hidden);
+        let name = if hidden { format!("{} (hidden)", if name.trim().is_empty() { "Group" } else { name.trim() }) } else { name };
         let mut chosen = None;
         ui.horizontal(|ui| {
             let (dot, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
@@ -173,7 +293,7 @@ impl App {
                 None => ui.painter().circle_stroke(dot.center(), 4.0, Stroke::new(1.0, theme::FAINT)),
             };
             let w = (ui.available_width() - picker_w - ui.spacing().item_spacing.x).max(40.0);
-            let text = RichText::new(if name.trim().is_empty() { "Group" } else { name.as_str() }).size(13.0).color(if gi.is_some() { theme::TEXT } else { theme::DIM });
+            let text = RichText::new(if name.trim().is_empty() { "Group" } else { name.as_str() }).size(13.0).color(if gi.is_some() && !hidden { theme::TEXT } else { theme::DIM });
             ui.allocate_ui_with_layout(vec2(w, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_width(w);
                 ui.add(egui::Label::new(text).truncate());
@@ -194,6 +314,12 @@ impl App {
     pub fn timeline_x(&self, seconds: f64) -> f32 {
         self.tl_x(self.tl.rect, seconds)
     }
+    /// The row drawn at screen height `y` (for tests).
+    #[cfg(test)]
+    pub fn row_at(&self, y: f32) -> Option<usize> {
+        let at = y - self.tl.rows_rect.top() + self.tl.scroll_y;
+        self.tl.row_tops.iter().zip(&self.tl.row_heights).position(|(top, h)| at >= *top && at < top + h)
+    }
     #[cfg(test)]
     pub fn clip_rect(&self, id: &str) -> Option<Rect> {
         self.tl.boxes.iter().find(|b| b.0 == id).map(|b| b.1)
@@ -210,6 +336,9 @@ impl App {
     }
     /// The sound under a point and which part of it: its start edge, end edge or body.
     fn clip_at(&self, p: Pos2) -> Option<(String, ClipPart)> {
+        if p.y < self.tl.rows_rect.top() || p.y > self.tl.rows_rect.bottom() {
+            return None; // scrolled out of sight, under the strip of cues or the ruler
+        }
         for (id, b) in self.tl.boxes.iter().rev() {
             if p.y < b.top() || p.y > b.bottom() || p.x < b.left() - 3.0 || p.x > b.right() + 3.0 {
                 continue;
@@ -236,6 +365,20 @@ impl App {
         }
         Some(din <= dout)
     }
+    /// Whether a point is on the line between the strip of cues and the rows (which drags).
+    fn on_cue_edge(&self, p: Pos2) -> bool {
+        let y = self.tl.rows_rect.top();
+        p.y >= y - 4.0 && p.y <= y + 1.0
+    }
+    /// A point on the bar that scrolls the rows: how far down its thumb (its middle, beside the thumb).
+    fn scroll_bar_at(&self, p: Pos2) -> Option<f32> {
+        let thumb = self.scroll_thumb()?;
+        let rows = self.tl.rows_rect;
+        if p.x < rows.right() - SCROLL_BAR || p.y < rows.top() || p.y > rows.bottom() {
+            return None;
+        }
+        Some(if p.y >= thumb.top() && p.y <= thumb.bottom() { p.y - thumb.top() } else { thumb.height() / 2.0 })
+    }
     fn pan_to(&mut self, start: f64, span: f64) {
         let start = start.clamp(0.0, 1.0 - span);
         self.p.view = [start, start + span];
@@ -254,8 +397,76 @@ impl App {
         }
     }
 
+    /// Height of the strip over the rows: as set, or tall enough for the video's waveform if it has one.
+    pub fn cue_zone_h(&self) -> f32 {
+        let own = if self.video_peaks.as_ref().is_some_and(|p| !p.is_empty()) { CUE_ZONE } else { CUE_ZONE_BARE };
+        self.settings.cue_h.unwrap_or(own).clamp(CUE_ZONE_RANGE.0, CUE_ZONE_RANGE.1)
+    }
+    /// Height of a row of sounds.
+    pub fn row_h(&self) -> f32 {
+        self.settings.row_h.clamp(LANE_RANGE.0, LANE_RANGE.1)
+    }
+    pub fn set_row_h(&mut self, h: f32) {
+        let h = h.round().clamp(LANE_RANGE.0, LANE_RANGE.1);
+        if h != self.settings.row_h {
+            self.settings.row_h = h;
+            self.settings_changed();
+        }
+    }
+    /// Where each sound goes, and each row's height. A row of sounds overlapping there is as
+    /// tall as its strips need (see `MIN_STRIP`), unless rows are kept the same height. A row
+    /// whose groups are all hidden has no height: it is left out.
+    fn rows_layout(&self) -> (std::collections::HashMap<String, Place>, Vec<f32>) {
+        let (places, count) = self.p.clip_places();
+        let mut strips = vec![1usize; count];
+        if self.settings.grow_rows {
+            for at in places.values() {
+                strips[at.row] = strips[at.row].max(at.strips);
+            }
+        }
+        let lane = self.row_h();
+        let strip = MIN_STRIP.max(((lane - 4.0) * 0.55).round());
+        let by_hand = self.p.rows > 0;
+        let heights = strips.into_iter().enumerate().map(|(row, k)| if by_hand && self.p.row_hidden(row) { 0.0 } else { lane.max(k as f32 * (strip + 1.0) + 3.0) }).collect();
+        (places, heights)
+    }
+    /// The timeline's height with every row showing.
+    pub fn timeline_full_h(&self) -> f32 {
+        self.cue_zone_h() + self.rows_layout().1.iter().sum::<f32>() + TICKS
+    }
+    /// The least the timeline can be: its strip, the ruler and a little of the rows (if there are any).
+    pub fn timeline_min_h(&self) -> f32 {
+        (self.cue_zone_h() + TICKS + MIN_ROWS_SHOWN).min(self.timeline_full_h())
+    }
+    /// How far the rows can be scrolled down.
+    fn max_scroll(&self) -> f32 {
+        (self.tl.rows_total - self.tl.rows_rect.height()).max(0.0)
+    }
+    fn scroll_rows_to(&mut self, y: f32) {
+        self.tl.scroll_y = y.clamp(0.0, self.max_scroll());
+    }
+    /// The thumb of the bar that scrolls the rows (when they do not all fit).
+    fn scroll_thumb(&self) -> Option<Rect> {
+        let (rows, total) = (self.tl.rows_rect, self.tl.rows_total);
+        if total <= rows.height() + 0.5 {
+            return None;
+        }
+        let h = (rows.height() * rows.height() / total).max(18.0).min(rows.height());
+        let y = rows.top() + (rows.height() - h) * (self.tl.scroll_y / self.max_scroll());
+        Some(Rect::from_min_size(pos2(rows.right() - SCROLL_BAR + 2.0, y), vec2(SCROLL_BAR - 4.0, h)))
+    }
+
     fn compute_boxes(&mut self, rect: Rect) {
-        let (places, _) = self.p.clip_places();
+        let (places, heights) = self.rows_layout();
+        let mut tops = Vec::with_capacity(heights.len());
+        let mut total = 0.0;
+        for h in &heights {
+            tops.push(total);
+            total += h;
+        }
+        self.tl.rows_total = total;
+        self.tl.scroll_y = self.tl.scroll_y.clamp(0.0, self.max_scroll());
+        let first = self.tl.rows_rect.top() - self.tl.scroll_y;
         let mut boxes = Vec::with_capacity(self.p.clips.len());
         for c in &self.p.clips {
             let x0 = self.tl_x(rect, c.start_ms / 1000.0);
@@ -263,35 +474,75 @@ impl App {
             if x1 < rect.left() || x0 > rect.right() {
                 continue;
             }
+            // (The sounds of a hidden group have no place: they are not drawn.)
+            let Some(at) = places.get(&c.id).copied() else { continue };
             // Sounds overlapping on a row share its height, a strip each with a pixel between.
-            let at = places.get(&c.id).copied().unwrap_or(Place { row: 0, strip: 0, strips: 1 });
-            let h = (LANE - 4.0 - (at.strips - 1) as f32) / at.strips as f32;
-            let y = rect.top() + CUE_ZONE + at.row as f32 * LANE + 2.0 + at.strip as f32 * (h + 1.0);
+            let row_h = heights.get(at.row).copied().unwrap_or(LANE);
+            let h = (row_h - 4.0 - (at.strips - 1) as f32) / at.strips as f32;
+            let y = first + tops.get(at.row).copied().unwrap_or(0.0) + 2.0 + at.strip as f32 * (h + 1.0);
             let w = (x1 - x0).max(4.0);
             boxes.push((c.id.clone(), Rect::from_min_size(pos2(x0, y), vec2(w, h))));
         }
         self.tl.boxes = boxes;
+        self.tl.row_tops = tops;
+        self.tl.row_heights = heights;
     }
 
     pub fn timeline(&mut self, ui: &mut egui::Ui) {
-        let (_, count) = self.p.clip_places();
-        let height = CUE_ZONE + count as f32 * LANE + TICKS;
+        // (Its height is planned with the rest of the stage; on its own, every row shows.)
+        let height = if self.tl.height > 0.0 { self.tl.height } else { self.timeline_full_h() };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         ui.painter().rect_filled(rect, 10.0, theme::SURFACE);
         ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0, theme::BORDER), egui::StrokeKind::Inside);
         self.tl.rect = rect;
+        self.tl.cue_h = self.cue_zone_h().min((rect.height() - TICKS).max(0.0));
+        self.tl.rows_rect = Rect::from_min_max(pos2(rect.left(), rect.top() + self.tl.cue_h), pos2(rect.right(), (rect.bottom() - TICKS).max(rect.top() + self.tl.cue_h)));
+        // The grip over it: taller or lower (the picture gets what is left); a double-click fits the rows again.
+        let (asked, fit) = resize_grip(ui, "timeline", rect, "Drag to make the timeline taller or lower. Double-click: as tall as its rows.");
+        if let Some(h) = asked {
+            let h = h.round().min(self.tl.max_height).max(self.timeline_min_h());
+            if self.settings.timeline_h != Some(h) {
+                self.settings.timeline_h = Some(h);
+                self.settings_changed();
+            }
+        }
+        if fit && self.settings.timeline_h.is_some() {
+            self.settings.timeline_h = None;
+            self.settings_changed();
+        }
         if !self.has_video() || self.p.duration() <= 0.0 {
             return;
         }
         self.compute_boxes(rect);
         self.timeline_input(ui, rect, &resp);
         self.compute_boxes(rect);
+        self.show_selected_row();
         self.timeline_draw(ui, rect);
+    }
+
+    /// A sound just selected (in the Sounds list, say) is scrolled into sight.
+    fn show_selected_row(&mut self) {
+        let now = self.p.selected_clip.clone();
+        if now == self.tl.seen_selected {
+            return;
+        }
+        self.tl.seen_selected = now.clone();
+        let (Some(id), true) = (now, self.tl.drag.is_none()) else { return };
+        let Some(b) = self.tl.boxes.iter().find(|b| b.0 == id).map(|b| b.1) else { return };
+        let rows = self.tl.rows_rect;
+        if b.top() < rows.top() {
+            self.scroll_rows_to(self.tl.scroll_y - (rows.top() - b.top()) - 2.0);
+        } else if b.bottom() > rows.bottom() {
+            self.scroll_rows_to(self.tl.scroll_y + (b.bottom() - rows.bottom()) + 2.0);
+        } else {
+            return;
+        }
+        self.compute_boxes(self.tl.rect);
     }
 
     fn timeline_input(&mut self, ui: &mut egui::Ui, rect: Rect, resp: &egui::Response) {
         let ctx = ui.ctx().clone();
-        let (pos, pressed_primary, pressed_middle, down, released, mods, wheel) = ctx.input(|i| {
+        let (pos, pressed_primary, pressed_middle, pressed_secondary, down, released, mods, wheel) = ctx.input(|i| {
             let wheel: Vec<(egui::MouseWheelUnit, egui::Vec2, egui::Modifiers)> = i
                 .events
                 .iter()
@@ -304,6 +555,7 @@ impl App {
                 i.pointer.latest_pos(),
                 i.pointer.button_pressed(PointerButton::Primary),
                 i.pointer.button_pressed(PointerButton::Middle),
+                i.pointer.button_pressed(PointerButton::Secondary),
                 i.pointer.any_down(),
                 i.pointer.any_released(),
                 i.modifiers,
@@ -313,16 +565,29 @@ impl App {
         let over = pos.is_some_and(|p| rect.contains(p)) && resp.hovered();
 
         // Pressing: decide what this drag will do.
-        if over && self.tl.drag.is_none() && (pressed_primary || pressed_middle) {
+        if over && self.tl.drag.is_none() && (pressed_primary || pressed_middle || pressed_secondary) {
             let p = pos.unwrap();
-            if pressed_middle || mods.alt {
-                self.tl.drag = Some(Drag::Pan { x0: p.x, view0: self.p.view });
+            if pressed_middle || (mods.alt && !pressed_secondary) {
+                self.tl.drag = Some(Drag::Pan { at0: p, view0: self.p.view, scroll0: self.tl.scroll_y });
+            } else if pressed_secondary {
+                // The right button scrubs, wherever it goes down (over a sound too).
+                self.pause();
+                self.tl.drag = Some(Drag::Scrub);
+                let f = self.p.frame_of(self.tl_time(rect, p.x));
+                self.seek_frame(f);
+            } else if self.on_cue_edge(p) {
+                self.tl.drag = Some(Drag::CueEdge);
+            } else if let Some(grab) = self.scroll_bar_at(p) {
+                self.tl.drag = Some(Drag::RowScroll { grab });
             } else {
                 self.pause();
                 let ctrl = mods.ctrl || mods.command;
-                if mods.shift {
-                    // Shift+drag marks an In / Out range on frame boundaries (a plain Shift+click leaves it alone).
+                if mods.shift && ctrl {
+                    // Ctrl+Shift+drag marks an In / Out range on frame boundaries (a click leaves it alone).
                     self.tl.drag = Some(Drag::Range { anchor: (self.tl_time(rect, p.x) * self.p.fps).round() as i64 });
+                } else if mods.shift {
+                    // Shift+drag, wherever it begins (on a sound too): a box that selects every sound it touches.
+                    self.tl.drag = Some(Drag::Box { a: p, b: p, base: Vec::new(), live: false });
                 } else if let Some(is_in) = self.mark_edge_at(rect, p.x) {
                     self.tl.drag = Some(Drag::MarkEdge { is_in });
                 } else if let Some((id, part)) = self.clip_at(p) {
@@ -346,11 +611,11 @@ impl App {
                     }
                 } else if ctrl {
                     // Ctrl+drag on empty timeline: a box that adds every sound it touches to the selection.
-                    self.tl.drag = Some(Drag::Box { a: p, b: p, base: self.p.selected_clips() });
+                    self.tl.drag = Some(Drag::Box { a: p, b: p, base: self.p.selected_clips(), live: false });
                 } else {
                     let dur = self.p.duration();
                     let [v0, v1] = self.p.view;
-                    let near = if p.y - rect.top() > CUE_ZONE {
+                    let near = if p.y - rect.top() > self.tl.cue_h {
                         None
                     } else {
                         self.p
@@ -378,11 +643,32 @@ impl App {
         if let (Some(p), true) = (pos, down) {
             let fps = self.p.fps;
             match self.tl.drag.take() {
-                Some(Drag::Pan { x0, view0 }) => {
+                Some(Drag::Pan { at0, view0, scroll0 }) => {
+                    // Along the video, and up and down the rows.
                     let span = view0[1] - view0[0];
-                    self.pan_to(view0[0] - ((p.x - x0) / rect.width()) as f64 * span, span);
-                    self.tl.drag = Some(Drag::Pan { x0, view0 });
+                    self.pan_to(view0[0] - ((p.x - at0.x) / rect.width()) as f64 * span, span);
+                    self.scroll_rows_to(scroll0 - (p.y - at0.y));
+                    self.tl.drag = Some(Drag::Pan { at0, view0, scroll0 });
                     ctx.set_cursor_icon(CursorIcon::Grabbing);
+                }
+                Some(Drag::CueEdge) => {
+                    // The strip is as tall as dragged, leaving some of the rows in sight.
+                    let most = (self.tl.max_height.min(if self.settings.timeline_h.is_some() { rect.height() } else { f32::INFINITY }) - TICKS - MIN_ROWS_SHOWN).max(CUE_ZONE_RANGE.0);
+                    let h = (p.y - rect.top()).round().clamp(CUE_ZONE_RANGE.0, CUE_ZONE_RANGE.1.min(most));
+                    if (h - self.cue_zone_h()).abs() >= 1.0 {
+                        self.settings.cue_h = Some(h);
+                        self.settings_changed();
+                    }
+                    self.tl.drag = Some(Drag::CueEdge);
+                    ctx.set_cursor_icon(CursorIcon::ResizeVertical);
+                }
+                Some(Drag::RowScroll { grab }) => {
+                    if let Some(thumb) = self.scroll_thumb() {
+                        let rows = self.tl.rows_rect;
+                        let track = (rows.height() - thumb.height()).max(1.0);
+                        self.scroll_rows_to((p.y - grab - rows.top()) / track * self.max_scroll());
+                    }
+                    self.tl.drag = Some(Drag::RowScroll { grab });
                 }
                 Some(Drag::Scrub) => {
                     let f = self.p.frame_of(self.tl_time(rect, p.x));
@@ -445,17 +731,24 @@ impl App {
                     }
                     self.tl.drag = Some(Drag::Clip { id, part, grab_s, from, moved, group });
                 }
-                Some(Drag::Box { a, base, .. }) => {
+                Some(Drag::Box { a, base, live, .. }) => {
                     let b = p;
-                    let r = Rect::from_two_pos(a, b);
-                    let mut ids = base.clone();
-                    for (id, bx) in &self.tl.boxes {
-                        if bx.intersects(r) && !ids.contains(id) {
-                            ids.push(id.clone());
+                    let live = live || (b - a).length() >= 4.0;
+                    if live {
+                        // (Only what shows: not the sounds scrolled out of sight.)
+                        let r = Rect::from_two_pos(a, b).intersect(self.tl.rows_rect);
+                        let mut ids = base.clone();
+                        for (id, bx) in &self.tl.boxes {
+                            if r.is_positive() && bx.intersects(r) && !ids.contains(id) {
+                                ids.push(id.clone());
+                            }
+                        }
+                        self.p.select_clips(&ids);
+                        if !ids.is_empty() {
+                            self.p.selected_cue = None;
                         }
                     }
-                    self.p.select_clips(&ids);
-                    self.tl.drag = Some(Drag::Box { a, b, base });
+                    self.tl.drag = Some(Drag::Box { a, b, base, live });
                 }
                 None => {}
             }
@@ -472,7 +765,6 @@ impl App {
                         self.p.select_clips(&[id]);
                     }
                 }
-                Some(Drag::Range { .. }) | Some(Drag::MarkEdge { .. }) => {}
                 _ => {}
             }
         }
@@ -480,12 +772,16 @@ impl App {
         // Hovering: show where an edge can be grabbed to trim.
         if self.tl.drag.is_none() && over {
             let p = pos.unwrap();
-            if self.mark_edge_at(rect, p.x).is_some() || self.clip_at(p).is_some_and(|h| h.1 != ClipPart::Body) {
+            if self.on_cue_edge(p) {
+                ctx.set_cursor_icon(CursorIcon::ResizeVertical);
+            } else if self.scroll_bar_at(p).is_some() {
+            } else if self.mark_edge_at(rect, p.x).is_some() || self.clip_at(p).is_some_and(|h| h.1 != ClipPart::Body) {
                 ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
             }
         }
 
-        // Scroll to zoom; Shift+scroll or a sideways swipe pans.
+        // Scroll to zoom; Shift+scroll or a sideways swipe pans. Ctrl+scroll moves the rows up
+        // and down; Alt+scroll makes them taller or lower.
         if over {
             for (unit, delta, m) in wheel {
                 let k = match unit {
@@ -494,6 +790,20 @@ impl App {
                     egui::MouseWheelUnit::Page => rect.width(),
                 };
                 let (dx, dy) = (-delta.x * k, -delta.y * k);
+                if m.ctrl || m.command {
+                    self.scroll_rows_to(self.tl.scroll_y + dy);
+                    continue;
+                }
+                if m.alt {
+                    if dy != 0.0 {
+                        // The row under the pointer stays under it.
+                        let old = self.row_h();
+                        self.set_row_h(if dy < 0.0 { (old * 1.15).max(old + 1.0) } else { (old / 1.15).min(old - 1.0) });
+                        let at = pos.unwrap().y - self.tl.rows_rect.top();
+                        self.tl.scroll_y = ((self.tl.scroll_y + at) * self.row_h() / old - at).max(0.0);
+                    }
+                    continue;
+                }
                 let [v0, v1] = self.p.view;
                 let span = v1 - v0;
                 let side = if m.shift { if dx != 0.0 { dx } else { dy } } else if dx.abs() > dy.abs() { dx } else { 0.0 };
@@ -511,7 +821,13 @@ impl App {
             }
         }
         if resp.double_clicked() && self.tl.drag.is_none() {
-            self.p.view = [0.0, 1.0];
+            if pos.is_some_and(|p| self.on_cue_edge(p)) {
+                // The line under the strip of cues: back to its own height.
+                self.settings.cue_h = None;
+                self.settings_changed();
+            } else {
+                self.p.view = [0.0, 1.0];
+            }
         }
     }
 
@@ -524,40 +840,49 @@ impl App {
         let top = rect.top();
         let mut mesh = Mesh::default();
 
-        // Bands: the cue zone (with the video's waveform), the rows of sounds, the ruler.
-        let lanes = ((h - CUE_ZONE - TICKS) / LANE).round() as usize;
-        for l in 0..lanes {
-            if l % 2 == 1 {
-                let y = top + CUE_ZONE + l as f32 * LANE;
-                mesh.add_colored_rect(Rect::from_min_max(pos2(rect.left() + 1.0, y), pos2(rect.right() - 1.0, y + LANE)), Color32::from_white_alpha(4));
+        // Bands: the strip of cues (with the video's waveform), the rows of sounds, the ruler.
+        // The rows scroll: they, and the sounds on them, are drawn only inside their part.
+        let cue = self.tl.cue_h;
+        let rows_rect = self.tl.rows_rect;
+        let rows_painter = painter.with_clip_rect(rows_rect);
+        let first = rows_rect.top() - self.tl.scroll_y;
+        let mut bands = Mesh::default();
+        // (Every other row that shows is shaded: a row left out has no height.)
+        for (nth, (y, rh)) in self.tl.row_tops.iter().zip(&self.tl.row_heights).filter(|r| *r.1 > 0.0).enumerate() {
+            if nth % 2 == 1 {
+                bands.add_colored_rect(Rect::from_min_max(pos2(rect.left() + 1.0, first + y), pos2(rect.right() - 1.0, first + y + rh)), Color32::from_white_alpha(4));
             }
         }
+        rows_painter.add(Shape::mesh(bands));
         // Rows chosen by hand say whose they are, under the sounds: the row's number and its groups.
         if self.p.rows > 0 {
             let font = egui::FontId::proportional(10.5);
-            for row in 0..self.p.rows {
-                let mut names: Vec<&str> = self.p.groups.iter().filter(|g| g.row.min(self.p.rows - 1) == row).map(|g| g.name.as_str()).collect();
+            let labels = painter.with_clip_rect(Rect::from_min_max(rows_rect.min, pos2(rect.left() + (w * 0.5).min(360.0), rows_rect.bottom())));
+            for (row, (y, rh)) in self.tl.row_tops.iter().zip(&self.tl.row_heights).enumerate() {
+                if *rh <= 0.0 {
+                    continue;
+                }
+                let mut names: Vec<&str> = self.p.groups.iter().filter(|g| !g.hidden && g.row.min(self.p.rows - 1) == row).map(|g| g.name.as_str()).collect();
                 if self.p.row_of("") == row && self.p.clips.iter().any(|c| self.p.group(&c.group).is_none()) {
                     names.push("no group");
                 }
                 let text = format!("{}  {}", row + 1, names.join(", "));
-                let at = pos2(rect.left() + 7.0, top + CUE_ZONE + (row as f32 + 0.5) * LANE);
-                painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.left() + (w * 0.5).min(360.0), rect.bottom()))).text(at, egui::Align2::LEFT_CENTER, text, font.clone(), theme::alpha(theme::FAINT, 0.75));
+                labels.text(pos2(rect.left() + 7.0, first + y + rh / 2.0), egui::Align2::LEFT_CENTER, text, font.clone(), theme::alpha(theme::FAINT, 0.75));
             }
         }
-        mesh.add_colored_rect(Rect::from_min_max(pos2(rect.left() + 1.0, top + CUE_ZONE), pos2(rect.right() - 1.0, top + CUE_ZONE + 1.0)), theme::BORDER);
+        mesh.add_colored_rect(Rect::from_min_max(pos2(rect.left() + 1.0, top + cue), pos2(rect.right() - 1.0, top + cue + 1.0)), theme::BORDER);
         mesh.add_colored_rect(Rect::from_min_max(pos2(rect.left() + 1.0, top + h - TICKS), pos2(rect.right() - 1.0, top + h - TICKS + 1.0)), theme::BORDER);
 
         // The video's own sound: impacts are easy to spot.
         if let Some(peaks) = &self.video_peaks {
             let n = peaks.len();
-            let mid = top + CUE_ZONE * 0.58;
+            let mid = top + cue * 0.58;
             let color = Color32::from_rgb(0x34, 0x3a, 0x46);
             for px in 0..w as usize {
                 let b0 = ((v0 + (px as f64 / w as f64) * (v1 - v0)) * n as f64) as usize;
                 let b1 = (((v0 + ((px + 1) as f64 / w as f64) * (v1 - v0)) * n as f64) as usize).max(b0 + 1);
                 let m = peaks[b0.min(n)..b1.min(n)].iter().fold(0f32, |m, &v| m.max(v));
-                let a = m * CUE_ZONE * 0.38;
+                let a = m * cue * 0.38;
                 let x = rect.left() + px as f32;
                 mesh.add_colored_rect(Rect::from_min_max(pos2(x, mid - a), pos2(x + 1.0, mid - a + (a * 2.0).max(1.0))), color);
             }
@@ -592,7 +917,11 @@ impl App {
         // Sounds: a block per file on the rows under the cue zone, in its group's colour.
         let name_font = |h: f32| egui::FontId::proportional((h - 1.0).min(11.0));
         for (id, b) in &self.tl.boxes {
+            if b.bottom() < rows_rect.top() || b.top() > rows_rect.bottom() {
+                continue; // scrolled out of sight
+            }
             let Some(c) = self.p.clip(id) else { continue };
+            let painter = &rows_painter;
             let g = self.p.group(&c.group);
             let alpha = if self.p.is_muted(c) { 0.35 } else { 1.0 };
             let base = g.map(|g| rgb(g.color)).unwrap_or(Color32::from_rgb(0x7b, 0x84, 0x94));
@@ -636,7 +965,9 @@ impl App {
                 painter.line_segment([pos2(edge, b.bottom()), pos2(tip, b.top())], Stroke::new(1.0, Color32::WHITE));
             }
             if b.width() > 30.0 && bh >= 10.0 {
-                painter.with_clip_rect(b.intersect(rect)).text(pos2(b.left() + 5.0, b.center().y), egui::Align2::LEFT_CENTER, &c.name, name_font(bh), Color32::from_rgb(0x0b, 0x0c, 0x0e));
+                // On a tall block the name sits at the top, clear of the waveform's middle.
+                let y = if bh > 38.0 { b.top() + 9.0 } else { b.center().y };
+                painter.with_clip_rect(b.intersect(rows_rect)).text(pos2(b.left() + 5.0, y), egui::Align2::LEFT_CENTER, &c.name, name_font(bh), Color32::from_rgb(0x0b, 0x0c, 0x0e));
             }
             if self.p.is_selected(c) {
                 painter.rect_stroke(b.expand(1.0), 6.0, Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);
@@ -679,7 +1010,14 @@ impl App {
         }
         painter.add(Shape::mesh(cue_mesh));
 
-        if let Some(Drag::Box { a, b, .. }) = &self.tl.drag {
+        // The bar that scrolls the rows, when they do not all fit.
+        if let Some(thumb) = self.scroll_thumb() {
+            let on = matches!(self.tl.drag, Some(Drag::RowScroll { .. })) || (self.tl.drag.is_none() && ui.ctx().pointer_hover_pos().is_some_and(|p| self.scroll_bar_at(p).is_some()));
+            painter.rect_filled(Rect::from_min_max(pos2(rows_rect.right() - SCROLL_BAR, rows_rect.top() + 1.0), rows_rect.max), 0.0, Color32::from_black_alpha(70));
+            painter.rect_filled(thumb, 3.0, if on { theme::DIM } else { theme::BORDER_HI });
+        }
+
+        if let Some(Drag::Box { a, b, live: true, .. }) = &self.tl.drag {
             let r = Rect::from_two_pos(*a, *b);
             painter.rect_filled(r, 0.0, Color32::from_white_alpha(20));
             painter.add(Shape::dashed_line(&[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()], Stroke::new(1.0, Color32::from_white_alpha(180)), 4.0, 3.0));

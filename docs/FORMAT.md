@@ -31,8 +31,8 @@ file, `session.json`, holding what only the editor uses: `format: "foleyrec-sess
 `version: 1`, `video` (`file_name`, `size`, `duration_ms`), `frame_base`, `active_group`,
 `view` (the visible part of the timeline, `[start, end]` as fractions), `mixdown` (ids of the
 groups marked to be mixed down), `muted_groups` (ids of the groups muted as a whole),
-`hidden_groups` (FoleyStudio: ids of the groups whose sounds are hidden from the Sounds list;
-a view setting only, nothing else changes), `rows` (FoleyStudio: the timeline's rows of
+`hidden_groups` (FoleyStudio: ids of the groups whose sounds are hidden from the timeline and
+the Sounds list; a view setting only, nothing else changes), `rows` (FoleyStudio: the timeline's rows of
 sounds, a view setting only: `count`, how many there are, 0 or absent meaning as many as it
 takes with each sound on the first row free; `groups`, group id to the row its sounds are on,
 counted from 0, a row past the last being the last; and `none`, the row of the sounds in no

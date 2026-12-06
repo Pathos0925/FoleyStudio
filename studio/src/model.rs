@@ -170,7 +170,7 @@ pub struct Group {
     pub mixdown: bool,
     /// None of its sounds are heard, and they are muted in Blender.
     pub muted: bool,
-    /// Its sounds are left out of the Sounds list (only there: they still play and export).
+    /// Its sounds are left out of the Sounds list and off the timeline (they still play and export).
     pub hidden: bool,
     /// What its sounds' speakers follow in Blender (a sound can choose its own).
     pub attach: Option<Attach>,
@@ -680,17 +680,29 @@ impl Project {
     pub fn row_of(&self, group: &str) -> usize {
         self.group(group).map_or(self.loose_row, |g| g.row).min(self.rows.saturating_sub(1))
     }
+    /// Whether a sound is drawn on the timeline: not when its group is hidden.
+    pub fn shows(&self, c: &Clip) -> bool {
+        !self.group(&c.group).is_some_and(|g| g.hidden)
+    }
+    /// A row set by hand that the timeline leaves out: one whose groups are all hidden (and
+    /// that holds no sound without a group). A row no group is on stays.
+    pub fn row_hidden(&self, row: usize) -> bool {
+        let last = self.rows.saturating_sub(1);
+        let mut on_it = self.groups.iter().filter(|g| g.row.min(last) == row).peekable();
+        on_it.peek().is_some() && on_it.all(|g| g.hidden) && !(self.loose_row.min(last) == row && self.clips.iter().any(|c| self.group(&c.group).is_none()))
+    }
     /// Sets how many rows the timeline has (0: by itself).
     pub fn set_rows(&mut self, rows: usize) {
         self.rows = rows.min(MAX_ROWS);
     }
-    /// Where each sound is drawn, and how many rows there are.
+    /// Where each sound is drawn, and how many rows there are. The sounds of hidden groups
+    /// are not drawn: they have no place.
     ///
     /// By itself (`rows` 0): sounds go on the first row that is free, so overlapping sounds do
     /// not hide each other. Set by hand: a sound is on its group's row, and sounds overlapping
     /// there share the row's height as strips.
     pub fn clip_places(&self) -> (HashMap<String, Place>, usize) {
-        let mut order: Vec<&Clip> = self.clips.iter().collect();
+        let mut order: Vec<&Clip> = self.clips.iter().filter(|c| self.shows(c)).collect();
         order.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
         let mut places = HashMap::new();
         if self.rows == 0 {

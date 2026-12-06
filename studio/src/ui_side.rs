@@ -27,6 +27,8 @@ enum Act {
     AddBus,
     DeleteBus(String),
     ToggleLink,
+    /// A group was hidden or shown again.
+    Hid(usize),
     Changed,
     Edited,
 }
@@ -142,7 +144,7 @@ impl App {
                 self.bus_section(ui, &mut acts);
                 ui.add_space(14.0);
                 let many = self.p.selected_clips().len();
-                // Sounds of hidden groups are left out, unless selected (so the inspector still opens).
+                // Sounds of hidden groups are left out (as on the timeline), unless selected (so the inspector still opens).
                 let listed = |p: &Project, c: &Clip| !p.group(&c.group).is_some_and(|g| g.hidden) || p.is_selected(c);
                 let hidden = self.p.clips.iter().filter(|c| !listed(&self.p, c)).count();
                 let count = has.then(|| {
@@ -162,7 +164,7 @@ impl App {
                     ui.add(egui::Label::new(RichText::new("No sounds yet. Park on a frame and press A, drop sound files on the window, or place a part from the palette.").color(FAINT)).wrap());
                 }
                 if hidden > 0 && hidden == self.p.clips.len() {
-                    ui.add(egui::Label::new(RichText::new("Every sound is in a hidden group. Click a group's eye button to list its sounds again.").color(FAINT)).wrap());
+                    ui.add(egui::Label::new(RichText::new("Every sound is in a hidden group. Click a group's eye button to show its sounds again.").color(FAINT)).wrap());
                 }
                 let mut order: Vec<usize> = (0..self.p.clips.len()).filter(|&i| listed(&self.p, &self.p.clips[i])).collect();
                 order.sort_by(|&a, &b| self.p.clips[a].start_ms.total_cmp(&self.p.clips[b].start_ms));
@@ -327,13 +329,13 @@ impl App {
                             acts.push(Act::Changed);
                         }
                         let tip = if g.hidden {
-                            "Hidden from the Sounds list (they still play, show on the timeline and go to Blender). Click to list them again."
+                            "Hidden: this group's sounds are off the timeline and out of the Sounds list (they still play and go to Blender). Click to show them again."
                         } else {
-                            "Hide this group's sounds from the Sounds list (only there: they still play, show on the timeline and go to Blender)"
+                            "Hide this group's sounds: off the timeline (its row too, if no other group is on it) and out of the Sounds list. They still play and go to Blender."
                         };
                         if ui.add(theme::icon_button(I_HIDE, g.hidden, AMBER)).on_hover_text(tip).clicked() {
                             g.hidden = !g.hidden;
-                            acts.push(Act::Edited);
+                            acts.push(Act::Hid(gi));
                         }
                         let tip = if g.mixdown { "Mixed down: Save for Blender writes this group's sounds as one WAV on one speaker. Click to export them separately again." } else { "Mix down: Save for Blender writes this group's sounds as one WAV on one speaker (sessions keep them separate)" };
                         if ui.add(theme::icon_button(I_MIX, g.mixdown, TEAL)).on_hover_text(tip).clicked() {
@@ -780,6 +782,16 @@ impl App {
                 Act::ToggleLink => {
                     self.settings.link_pitch_speed = !self.settings.link_pitch_speed;
                     self.settings_changed();
+                }
+                Act::Hid(gi) => {
+                    // Out of sight, out of the selection: nothing is deleted or moved unseen.
+                    if let Some(g) = self.p.groups.get(gi).filter(|g| g.hidden) {
+                        let left: Vec<String> = self.p.selected_clips().into_iter().filter(|id| self.p.clip(id).is_some_and(|c| c.group != g.id)).collect();
+                        if left.len() != self.p.selected_clips().len() {
+                            self.p.select_clips(&left);
+                        }
+                    }
+                    self.edited();
                 }
                 Act::Changed => self.changed(),
                 Act::Edited => self.edited(),

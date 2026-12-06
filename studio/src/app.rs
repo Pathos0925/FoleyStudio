@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use eframe::egui::{self, Key, Modifiers, Stroke, TextureHandle, TextureOptions};
+use eframe::egui::{self, pos2, Key, Modifiers, Rect, Sense, Stroke, TextureHandle, TextureOptions};
 use serde_json::Value;
 
 use crate::audio::engine::Engine;
@@ -106,7 +106,22 @@ pub struct App {
     shown_decoder_error: bool,
     pub files_hovering: bool,
     quit_confirmed: bool,
+    /// The spectrogram's height as drawn, and the most it could have (see `plan_stage`).
+    pub spec_h: f32,
+    pub spec_h_max: f32,
+    /// What was under the picture when last drawn: (all of it, the timeline, the spectrogram).
+    stage_drawn: Option<(f32, f32, f32)>,
+    /// Where the header ended when last drawn.
+    header_bottom: f32,
 }
+
+/// Width of the side panel, unless dragged otherwise, and what it can be dragged to.
+pub const SIDE_W: f32 = 384.0;
+const SIDE_W_RANGE: (f32, f32) = (320.0, 760.0);
+/// The least width the picture and the timeline keep beside the side panel.
+const MIN_STAGE_W: f32 = 620.0;
+/// The least of the picture that is kept when the timeline and the palette are made taller.
+const MIN_VIEWER: f32 = 130.0;
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>) -> App {
@@ -166,6 +181,10 @@ impl App {
             shown_decoder_error: false,
             files_hovering: false,
             quit_confirmed: false,
+            spec_h: crate::palette::SPEC_H,
+            spec_h_max: f32::INFINITY,
+            stage_drawn: None,
+            header_bottom: 0.0,
         };
         if !crate::ffmpeg::available() {
             app.say("FoleyStudio needs ffmpeg and ffprobe to show video. Install ffmpeg (for example <code>winget install Gyan.FFmpeg</code>) or put ffmpeg.exe and ffprobe.exe next to FoleyStudio.exe. Sounds, cues and the palette work without it.", true);
@@ -513,8 +532,12 @@ impl App {
         }
         self.p.active_group().map(|g| g.id.clone()).unwrap_or_default()
     }
-    /// Puts a ready clip on the timeline and selects it.
+    /// Puts a ready clip on the timeline and selects it. A hidden group it goes to shows
+    /// again, so that the sound is there to see.
     pub fn place_clip(&mut self, c: Clip) {
+        if let Some(g) = self.p.group_mut(&c.group).filter(|g| g.hidden) {
+            g.hidden = false;
+        }
         self.p.selected_clip = Some(c.id.clone());
         self.p.picked.clear();
         self.p.selected_cue = None;
@@ -1256,7 +1279,8 @@ impl App {
                 continue;
             }
             if self.has_video() && ctrl && !m.alt && !m.shift && key == Key::A && !typing && !self.p.clips.is_empty() {
-                let all: Vec<String> = self.p.clips.iter().map(|c| c.id.clone()).collect();
+                // (Every sound in sight: not those of hidden groups.)
+                let all: Vec<String> = self.p.clips.iter().filter(|c| self.p.shows(c)).map(|c| c.id.clone()).collect();
                 self.p.select_clips(&all);
                 continue;
             }
@@ -1444,6 +1468,74 @@ impl App {
     }
 }
 
+impl App {
+    /// Shares the height under the header between the picture, the timeline and the palette:
+    /// the timeline and the spectrogram get what they ask for (the heights dragged, or their
+    /// own), as long as some of the picture is left; `stage_h` is all there is.
+    fn plan_stage(&mut self, stage_h: f32) {
+        use crate::palette::SPEC_H_MIN;
+        let (tl_on, spec_on) = (self.has_video(), self.palette.open);
+        // The bars and gaps around the two, as they were drawn last.
+        let around = match self.stage_drawn {
+            Some((all, tl, spec)) => (all - tl - spec).max(0.0),
+            None => 10.0 + (if tl_on { 130.0 } else { 0.0 }) + (if spec_on { 90.0 } else { 0.0 }),
+        };
+        let room = (stage_h - MIN_VIEWER - around).max(0.0);
+        let spec_want = if spec_on { self.settings.spec_h.max(SPEC_H_MIN) } else { 0.0 };
+        let mut tl_h = 0.0;
+        // The most the spectrogram can have: what a timeline with a height of its own leaves it.
+        let mut spec_most = room;
+        if tl_on {
+            let (full, least) = (self.timeline_full_h(), self.timeline_min_h());
+            let most = (room - if spec_on { SPEC_H_MIN } else { 0.0 }).max(least);
+            tl_h = match self.settings.timeline_h {
+                Some(h) => h.min(most).max(least),
+                // By itself it is as tall as its rows, up to most of the room, and gives way to
+                // the palette (its rows scroll).
+                None => full.min((room * 0.62).min(room - spec_want).max(least)),
+            }
+            .round();
+            self.tl.max_height = most;
+            spec_most = room - if self.settings.timeline_h.is_some() { tl_h } else { least };
+        }
+        self.tl.height = tl_h;
+        self.spec_h_max = spec_most.max(SPEC_H_MIN);
+        self.spec_h = self.settings.spec_h.min(self.spec_h_max).max(SPEC_H_MIN).round();
+    }
+}
+
+impl App {
+    /// The side panel's left edge: drag it to make the panel wider or narrower; a double-click
+    /// gives it its usual width. (Done by hand rather than by egui's own resizable panels, which
+    /// grow with their contents.)
+    fn side_edge(&mut self, ui: &mut egui::Ui, whole: Rect, side_w: f32) {
+        let x = whole.right() - side_w;
+        let (top, bottom) = (self.tl_top_of_stage(whole), whole.bottom());
+        let strip = Rect::from_min_max(pos2(x - 4.0, top), pos2(x + 4.0, bottom));
+        let resp = ui.interact(strip, ui.id().with("side-edge"), Sense::click_and_drag());
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            ui.painter().rect_filled(Rect::from_min_max(pos2(x - 1.0, top), pos2(x + 1.0, bottom)), 0.0, theme::TEAL);
+        }
+        let mut want = None;
+        if let (true, Some(p)) = (resp.dragged(), ui.ctx().pointer_latest_pos()) {
+            want = Some((whole.right() - p.x).round().min(whole.width() - MIN_STAGE_W).clamp(SIDE_W_RANGE.0, SIDE_W_RANGE.1));
+        }
+        if resp.double_clicked() {
+            want = Some(SIDE_W);
+        }
+        resp.on_hover_text("Drag to make the side panel wider or narrower. Double-click: its usual width.");
+        if let Some(w) = want.filter(|w| *w != self.settings.side_w) {
+            self.settings.side_w = w;
+            self.settings_changed();
+        }
+    }
+    /// Where the side panel begins, under the header.
+    fn tl_top_of_stage(&self, whole: Rect) -> f32 {
+        self.header_bottom.max(whole.top())
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -1472,15 +1564,20 @@ impl eframe::App for App {
         self.update_video_texture(&ctx);
 
         let bar = |fill| egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, theme::BORDER));
-        egui::Panel::top("header").frame(bar(theme::BG).inner_margin(egui::Margin::symmetric(14, 9))).show(ui, |ui| self.header(ui));
+        let header = egui::Panel::top("header").frame(bar(theme::BG).inner_margin(egui::Margin::symmetric(14, 9))).show(ui, |ui| self.header(ui));
+        self.header_bottom = header.response.rect.bottom();
         egui::Panel::bottom("status").frame(bar(theme::BG).inner_margin(egui::Margin::symmetric(14, 4))).show(ui, |ui| self.status_bar(ui));
+        // The side panel, as wide as its left edge was dragged (see `side_edge`), leaving room for the stage.
+        let whole = ui.max_rect();
+        let side_w = self.settings.side_w.min(whole.width() - MIN_STAGE_W).clamp(SIDE_W_RANGE.0, SIDE_W_RANGE.1).round();
         egui::Panel::right("aside")
-            .exact_size(384.0)
+            .exact_size(side_w)
             .resizable(false)
             .frame(egui::Frame::new().fill(theme::BG).stroke(Stroke::new(1.0, theme::BORDER)))
             .show(ui, |ui| self.side_panel(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(14))).show(ui, |ui| {
-            egui::Panel::bottom("stage-bottom").resizable(false).frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin { top: 10, ..Default::default() })).show(ui, |ui| {
+            self.plan_stage(ui.available_height());
+            let under = egui::Panel::bottom("stage-bottom").resizable(false).frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin { top: 10, ..Default::default() })).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 // Without a video only the palette (if open) shares the stage with the empty state.
                 if self.has_video() {
@@ -1492,8 +1589,10 @@ impl eframe::App for App {
                     self.palette_panel(ui);
                 }
             });
+            self.stage_drawn = Some((under.response.rect.height(), if self.has_video() { self.tl.height } else { 0.0 }, if self.palette.open { self.spec_h } else { 0.0 }));
             egui::CentralPanel::no_frame().show(ui, |ui| self.viewer(ui));
         });
+        self.side_edge(ui, whole, side_w);
         self.shortcuts_window(&ctx);
 
         self.history.look(&self.p);

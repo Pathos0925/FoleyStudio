@@ -114,7 +114,7 @@ fn timeline_interactions() {
     h.step();
     let fps = h.state().p.fps;
     assert_eq!(fps, 24.0);
-    let cue_y = h.state().tl.rect.top() + 40.0;
+    let cue_y = h.state().tl.rect.top() + 20.0;
 
     // A click on the timeline parks on the frame under it.
     let x = h.state().timeline_x(1.0 + 0.5 / fps);
@@ -169,9 +169,53 @@ fn timeline_interactions() {
     h.step();
     assert_eq!(h.state().p.clips.len(), 2);
 
-    // Shift+drag marks an In–Out range on frame boundaries.
+    // The right button scrubs, over a sound too, and leaves the sounds and the selection alone.
+    let r1 = h.state().clip_rect(&take1).unwrap();
+    let starts = |a: &App| a.p.clips.iter().map(|c| c.start_ms).collect::<Vec<_>>();
+    let before = starts(h.state());
+    let to = h.state().timeline_x(2.0 + 0.5 / fps);
+    drag_button(&mut h, PointerButton::Secondary, r1.center(), pos2(to, r1.center().y));
+    assert_eq!(h.state().cur_frame(), 48);
+    assert_eq!(starts(h.state()), before);
+    assert!(h.state().p.selected_clips().is_empty());
+
+    // Shift+drag is a box: the sounds it touches are selected, and the playhead stays.
+    let rows = h.state().tl.rows_rect;
+    let (r1, r2) = (h.state().clip_rect(&take1).unwrap(), h.state().clip_rect(&take2).unwrap());
+    let all = r1.union(r2);
+    let from = pos2(all.right() + 30.0, rows.bottom() - 1.0);
+    assert!(!r1.expand(4.0).contains(from) && !r2.expand(4.0).contains(from), "the box starts on empty timeline");
+    drag(&mut h, from, pos2(all.left() - 3.0, rows.top() + 1.0), Modifiers::SHIFT);
+    let mut sel = h.state().p.selected_clips();
+    sel.sort();
+    let mut both = vec![take1.clone(), take2.clone()];
+    both.sort();
+    assert_eq!(sel, both);
+    assert_eq!(h.state().cur_frame(), 48);
+    // Copied and pasted, they are two more.
+    h.event(Event::Copy);
+    h.step();
+    h.event(Event::Paste(String::new()));
+    h.step();
+    assert_eq!(h.state().p.clips.len(), 4);
+    h.key_press(Key::Delete);
+    h.step();
+    assert_eq!(h.state().p.clips.len(), 2);
+    // A box over nothing selects none.
+    let on_take1 = h.state().clip_rect(&take1).unwrap().center();
+    click(&mut h, on_take1, Modifiers::NONE);
+    assert_eq!(h.state().p.selected_clips(), vec![take1.clone()]);
+    drag(&mut h, from, from + vec2(20.0, -6.0), Modifiers::SHIFT);
+    assert!(h.state().p.selected_clips().is_empty());
+    // A plain drag over empty timeline scrubs, and selects nothing.
+    let to = h.state().timeline_x(1.0 + 0.5 / fps);
+    drag(&mut h, pos2(from.x, cue_y), pos2(to, cue_y), Modifiers::NONE);
+    assert_eq!(h.state().cur_frame(), 24);
+    assert!(h.state().p.selected_clips().is_empty());
+
+    // Ctrl+Shift+drag marks an In–Out range on frame boundaries.
     let (a, b) = (h.state().timeline_x(0.5), h.state().timeline_x(1.0));
-    drag(&mut h, pos2(a, cue_y), pos2(b, cue_y), Modifiers::SHIFT);
+    drag(&mut h, pos2(a, cue_y), pos2(b, cue_y), Modifiers::CTRL | Modifiers::SHIFT);
     let m = h.state().p.mark.expect("a range");
     assert_eq!((m.in_ms, m.out_ms), (Some(500.0), Some(1000.0)));
     h.key_press(Key::Escape);
@@ -812,7 +856,7 @@ fn palette_playhead() {
 /// which; a group's card chooses its row too.
 #[test]
 fn timeline_rows() {
-    use crate::ui_timeline::{CUE_ZONE, LANE, TICKS};
+    use crate::ui_timeline::{LANE, MIN_STRIP};
     use egui_kittest::kittest::{By, Queryable};
     let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let data = std::env::temp_dir().join(format!("foleystudio-rows-{}", std::process::id()));
@@ -839,8 +883,8 @@ fn timeline_rows() {
         a.history.reset(&a.p);
     }
     h.run_steps(3);
-    let rows_shown = |a: &App| ((a.tl.rect.height() - CUE_ZONE - TICKS) / LANE).round() as usize;
-    let row_of = |a: &App, id: &str| ((a.clip_rect(id).unwrap().top() - a.tl.rect.top() - CUE_ZONE) / LANE).floor() as usize;
+    let rows_shown = |a: &App| a.tl.row_heights.len();
+    let row_of = |a: &App, id: &str| a.row_at(a.clip_rect(id).unwrap().center().y).unwrap();
     assert_eq!((h.state().p.rows, rows_shown(h.state())), (0, 1));
     assert_eq!((row_of(h.state(), &take1), row_of(h.state(), &take2)), (0, 0));
 
@@ -884,7 +928,16 @@ fn timeline_rows() {
     h.run_steps(3);
     let (a, b) = (h.state().clip_rect(&take1).unwrap(), h.state().clip_rect(&take2).unwrap());
     assert_eq!((row_of(h.state(), &take1), row_of(h.state(), &take2)), (0, 0));
-    assert!(a.height() < LANE / 2.0 && b.height() < LANE / 2.0 && !a.intersects(b), "a strip each: {a:?} {b:?}");
+    assert!(!a.intersects(b), "a strip each: {a:?} {b:?}");
+    assert!(a.height() >= MIN_STRIP && b.height() >= MIN_STRIP && h.state().tl.row_heights[0] > LANE, "the row grows rather than squeeze them: {a:?} {b:?}");
+
+    // Rows can all be kept the same height: the two then share it, squeezed.
+    h.state_mut().settings.grow_rows = false;
+    h.run_steps(2);
+    let (a, b) = (h.state().clip_rect(&take1).unwrap(), h.state().clip_rect(&take2).unwrap());
+    assert!(h.state().tl.row_heights.iter().all(|x| *x == LANE) && a.height() < LANE / 2.0 && !a.intersects(b), "{a:?} {b:?}");
+    h.state_mut().settings.grow_rows = true;
+    h.run_steps(2);
 
     // A click elsewhere closes the menu. The highlighted group's card has its row as well.
     click(&mut h, pos2(700.0, 892.0), Modifiers::NONE);
@@ -896,6 +949,36 @@ fn timeline_rows() {
     h.run_steps(3);
     assert_eq!(h.state().p.groups[0].row, 1);
     assert_eq!((row_of(h.state(), &take1), row_of(h.state(), &take2)), (1, 0));
+
+    // Hiding a group (the eye on its card) takes its sounds off the timeline, and its row with
+    // them: the rows left close up. A sound of it that was selected is not selected any more.
+    assert_eq!(h.state().tl.row_heights, vec![LANE; 3]);
+    h.state_mut().p.select_clips(&[take1.clone(), take2.clone()]);
+    h.run_steps(2);
+    let eyes = icon_buttons(&h, crate::theme::I_HIDE);
+    let mut eyes: Vec<Pos2> = eyes.into_iter().filter(|p| p.x > side).collect();
+    eyes.sort_by(|a, b| a.y.total_cmp(&b.y));
+    assert_eq!(eyes.len(), 2, "{eyes:?}");
+    click(&mut h, eyes[1], Modifiers::NONE);
+    h.run_steps(2);
+    assert!(h.state().p.groups[1].hidden);
+    assert_eq!(h.state().tl.row_heights, vec![0.0, LANE, LANE], "Hits was alone on the first row");
+    assert!(h.state().clip_rect(&take2).is_none() && h.state().clip_rect(&take1).is_some());
+    assert_eq!(h.state().clip_rect(&take1).unwrap().top(), h.state().tl.rows_rect.top() + 2.0, "the second row is now the first one drawn");
+    assert_eq!(h.state().p.selected_clips(), vec![take1.clone()]);
+    h.key_press_modifiers(Modifiers::CTRL, Key::A);
+    h.step();
+    assert_eq!(h.state().p.selected_clips(), vec![take1.clone()], "Ctrl+A takes the sounds in sight");
+    click(&mut h, eyes[1], Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(h.state().tl.row_heights, vec![LANE; 3]);
+    assert!(h.state().clip_rect(&take2).is_some());
+    // Hiding and showing are steps of their own.
+    for hidden in [true, false] {
+        h.key_press_modifiers(Modifiers::CTRL, Key::Z);
+        h.step();
+        assert_eq!((h.state().p.groups[1].hidden, notice(h.state()).as_str()), (hidden, "Undid changing the group “Hits”."));
+    }
 
     // Each of these is a step to undo, and the draft keeps the rows.
     h.key_press_modifiers(Modifiers::CTRL, Key::Z);
@@ -913,6 +996,137 @@ fn timeline_rows() {
         h.step();
     }
     assert_eq!(h.state().p.rows, 0, "back to rows made by the timeline itself");
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// Sizes: the rows scroll when they do not all fit and are as tall as asked; the grip over the
+/// timeline, the line under its cues, the grip over the palette and the side panel's edge drag.
+#[test]
+fn timeline_and_panel_sizes() {
+    use crate::ui_timeline::LANE;
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-sizes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), "{\"link_port\": 7925}").unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv"), dir.join("SphereBounceRender.foleyrec.zip")];
+    // (Short steps, so that two clicks in a row are a double-click.)
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video and the export's two sounds", |a| a.has_video() && a.p.clips.len() == 2);
+    let (take1, take2) = (clip_id(h.state(), "Take 1"), clip_id(h.state(), "Take 2"));
+    // Twelve rows, a sound on the first and one on the last: more than the timeline shows by itself.
+    {
+        let a = h.state_mut();
+        let events = a.p.groups[0].id.clone();
+        let hits = a.p.add_group(Some("Hits"));
+        a.p.set_rows(12);
+        a.p.group_mut(&hits).unwrap().row = 11;
+        for c in &mut a.p.clips {
+            c.group = if c.id == take1 { events.clone() } else { hits.clone() };
+        }
+        a.p.select_clips(&[]);
+        a.changed();
+    }
+    h.run_steps(4);
+    let wheel = |h: &mut Harness<'_, App>, at: Pos2, lines: f32, modifiers: Modifiers| {
+        h.event_modifiers(Event::PointerMoved(at), modifiers);
+        h.step();
+        h.event_modifiers(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, lines), phase: egui::TouchPhase::Move, modifiers }, modifiers);
+        h.step();
+        h.event_modifiers(Event::PointerMoved(at), Modifiers::NONE);
+        h.step();
+    };
+    let shows = |a: &App, id: &str| a.clip_rect(id).is_some_and(|r| r.top() >= a.tl.rows_rect.top() && r.bottom() <= a.tl.rows_rect.bottom());
+    {
+        let a = h.state();
+        assert_eq!(a.tl.row_heights, vec![LANE; 12]);
+        assert!(a.tl.rect.height() < a.timeline_full_h(), "the picture keeps its room: the rows scroll instead");
+        assert!(shows(a, &take1) && !shows(a, &take2), "the last row is out of sight");
+        assert!(a.tl.rect.bottom() < 900.0 && a.tl.rect.top() > 300.0, "{:?}", a.tl.rect);
+    }
+
+    // Ctrl+scroll moves the rows; a sound selected elsewhere is scrolled into sight.
+    let over_rows = h.state().tl.rows_rect.center();
+    wheel(&mut h, over_rows, -2.0, Modifiers::CTRL);
+    let most = h.state().tl.rows_total - h.state().tl.rows_rect.height();
+    assert!(most > LANE, "{most}");
+    assert_eq!(h.state().tl.scroll_y, most.min(80.0));
+    assert!(!shows(h.state(), &take1), "the first row has scrolled away");
+    wheel(&mut h, over_rows, 50.0, Modifiers::CTRL);
+    assert_eq!(h.state().tl.scroll_y, 0.0, "not past the first row");
+    h.state_mut().p.select_clips(std::slice::from_ref(&take2));
+    h.run_steps(2);
+    assert!(shows(h.state(), &take2), "the selected sound's row is in sight");
+    // A sound scrolled out of sight is not there to be clicked: the click lands on the cues' strip.
+    let hidden = h.state().clip_rect(&take1).unwrap();
+    assert!(hidden.bottom() < h.state().tl.rows_rect.top());
+    h.state_mut().p.select_clips(&[]);
+    h.run_steps(2);
+    let where_it_was = pos2(hidden.center().x, hidden.center().y.max(h.state().tl.rect.top() + 4.0));
+    click(&mut h, where_it_was, Modifiers::NONE);
+    assert!(h.state().p.selected_clips().is_empty());
+
+    // Alt+scroll: taller rows (up) and lower ones (down); the plain wheel still zooms.
+    wheel(&mut h, over_rows, 1.0, Modifiers::ALT);
+    wheel(&mut h, over_rows, 1.0, Modifiers::ALT);
+    let tall = h.state().settings.row_h;
+    assert!(tall > LANE + 6.0 && h.state().tl.row_heights[0] == tall, "{tall}");
+    wheel(&mut h, over_rows, -1.0, Modifiers::ALT);
+    assert!(h.state().settings.row_h < tall);
+    assert_eq!(h.state().p.view, [0.0, 1.0]);
+
+    // The grip over the timeline makes it taller (the picture lower); a double-click fits it to its rows again.
+    let before = h.state().tl.rect;
+    let grip = pos2(before.center().x, before.top() - 5.0);
+    drag(&mut h, grip, grip - vec2(0.0, 60.0), Modifiers::NONE);
+    h.run_steps(2);
+    let after = h.state().tl.rect;
+    assert_eq!(h.state().settings.timeline_h, Some(before.height() + 60.0));
+    assert_eq!((after.height(), after.bottom()), (before.height() + 60.0, before.bottom()));
+    // Dragged all the way up, it stops while some of the picture is left.
+    let grip = pos2(after.center().x, after.top() - 5.0);
+    drag(&mut h, grip, pos2(grip.x, 20.0), Modifiers::NONE);
+    h.run_steps(3);
+    assert!(h.state().tl.rect.top() > 46.0 + 120.0, "{:?}", h.state().tl.rect);
+    let grip = pos2(after.center().x, h.state().tl.rect.top() - 5.0);
+    click(&mut h, grip, Modifiers::NONE);
+    click(&mut h, grip, Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().settings.timeline_h, None, "a double-click on the grip");
+
+    // The line under the strip of cues drags to size the strip.
+    let cue = h.state().tl.cue_h;
+    let line = pos2(over_rows.x, h.state().tl.rows_rect.top() - 1.0);
+    drag(&mut h, line, line + vec2(0.0, 30.0), Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!((h.state().settings.cue_h, h.state().tl.cue_h), (Some(cue + 29.0), cue + 29.0));
+
+    // The palette: the grip over it makes the spectrogram taller.
+    h.state_mut().show_palette(true);
+    h.run_steps(4);
+    let panel = h.state().palette.rect.expect("palette drawn");
+    assert_eq!(h.state().spec_h, crate::palette::SPEC_H);
+    let grip = pos2(panel.center().x, panel.top() - 5.0);
+    drag(&mut h, grip, grip - vec2(0.0, 40.0), Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().settings.spec_h, crate::palette::SPEC_H + 40.0);
+    assert_eq!(h.state().palette.rect.unwrap().height(), panel.height() + 40.0);
+    assert!(h.state().tl.rect.bottom() < h.state().palette.rect.unwrap().top(), "the timeline moved up to make room");
+
+    // The side panel's edge drags too, and all of it is remembered in the settings.
+    let edge = pos2(1440.0 - 384.0, 450.0);
+    drag(&mut h, edge, edge - vec2(96.0, 0.0), Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().settings.side_w, 480.0);
+    std::thread::sleep(Duration::from_millis(400));
+    h.step();
+    std::thread::sleep(Duration::from_millis(300));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("settings.json")).unwrap()).unwrap();
+    assert_eq!((saved["side_w"].as_f64(), saved["spec_h"].as_f64(), saved["cue_h"].as_f64()), (Some(480.0), Some(190.0), Some((cue + 29.0) as f64)));
+    assert_eq!(saved["row_h"].as_f64(), Some(h.state().settings.row_h as f64));
     drop(h);
     let _ = std::fs::remove_dir_all(&data);
 }

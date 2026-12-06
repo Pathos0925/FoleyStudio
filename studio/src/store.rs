@@ -75,6 +75,19 @@ pub struct Settings {
     pub live_speakers: bool,
     /// A sound's pitch and speed move together, like tape (off: each on its own).
     pub link_pitch_speed: bool,
+    /// Height of a row of sounds on the timeline.
+    pub row_h: f32,
+    /// A row where sounds overlap grows to hold them (off: every row is as tall, and they share it).
+    pub grow_rows: bool,
+    /// Height of the strip over the rows (the video's waveform and the cues); `None`: tall
+    /// with a waveform to show, low without.
+    pub cue_h: Option<f32>,
+    /// Height of the timeline; `None`: as tall as its rows, while there is room.
+    pub timeline_h: Option<f32>,
+    /// Height of the palette's spectrogram.
+    pub spec_h: f32,
+    /// Width of the side panel.
+    pub side_w: f32,
 }
 
 impl Default for Settings {
@@ -92,6 +105,12 @@ impl Default for Settings {
             audio_in_blender: false,
             live_speakers: true,
             link_pitch_speed: true,
+            row_h: crate::ui_timeline::LANE,
+            grow_rows: true,
+            cue_h: None,
+            timeline_h: None,
+            spec_h: crate::palette::SPEC_H,
+            side_w: crate::app::SIDE_W,
         }
     }
 }

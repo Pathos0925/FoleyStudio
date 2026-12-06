@@ -434,7 +434,7 @@ impl App {
                         self.mark_changed(true);
                     }
                     let in_on = self.p.mark.is_some_and(|m| m.in_ms.is_some());
-                    if ui.add(theme::chip("In", in_on)).on_hover_text("Mark In at this frame (I). Shift+drag on the timeline marks a range.").clicked() {
+                    if ui.add(theme::chip("In", in_on)).on_hover_text("Mark In at this frame (I). Ctrl+Shift+drag on the timeline marks a range.").clicked() {
                         let ms = self.now_ms();
                         self.p.set_mark(true, ms);
                         self.mark_changed(false);
@@ -572,7 +572,7 @@ impl App {
             ("Marking", &[("M", "Cue on this frame"), ("1 – 9", "Highlight an event group"), ("I  O", "Mark In / Out"), ("Esc", "Clear In and Out, or the selection")]),
             ("Sounds", &[("A", "Add sound files here"), ("Shift 1 – 9", "Place a Recent sound here"), ("Ctrl A", "Select every sound"), ("Ctrl C / X / V", "Copy, cut, paste at this frame"), ("Del", "Remove the selected sounds or cue"), ("Ctrl Z / Y", "Undo / redo")]),
             ("Palette", &[("P", "Preview the pick"), ("Shift Space", "Play / pause the recording from the palette's playhead"), ("Right drag", "Slide the palette's playhead and hear it"), ("Enter", "Place the pick (or fill In–Out)"), ("Alt 1 – 9", "Switch palette sound")]),
-            ("Mouse", &[("Click / drag", "Scrub the timeline"), ("Drag a block", "Move a sound (whole frames)"), ("Drag an edge", "Trim a sound"), ("Ctrl click / box", "Select several sounds"), ("Shift drag", "Mark an In–Out range"), ("Wheel", "Zoom (Shift: pan)"), ("Middle / Alt drag", "Pan"), ("Double-click", "Show the whole video")]),
+            ("Mouse", &[("Click / drag", "Scrub the timeline (either button; the right one over sounds too)"), ("Drag a block", "Move a sound (whole frames)"), ("Drag an edge", "Trim a sound"), ("Shift drag", "A box that selects the sounds it touches"), ("Ctrl click / drag", "Add sounds to the selection (a click also takes one out)"), ("Ctrl Shift drag", "Mark an In–Out range"), ("Wheel", "Zoom (Shift: pan)"), ("Ctrl wheel", "Scroll the rows up and down"), ("Alt wheel", "Taller / lower rows"), ("Middle / Alt drag", "Pan, and scroll the rows"), ("Double-click", "Show the whole video"), ("Drag a grip", "Size the timeline or the palette")]),
         ];
         let mut open = true;
         egui::Window::new(RichText::new("Keyboard shortcuts").font(theme::strong_font(16.0)))

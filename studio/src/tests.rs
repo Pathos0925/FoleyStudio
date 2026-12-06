@@ -510,6 +510,27 @@ fn timeline_rows_by_hand_put_each_group_on_its_row() {
     assert_eq!(place(&p, 2), (2, 0, 1));
     p.set_rows(3);
 
+    // A hidden group's sounds are not on the timeline, and its row is left out, unless another
+    // group that shows (or a sound in no group) is on it too. A row no group is on stays.
+    p.group_mut(&steps).unwrap().hidden = true;
+    assert!(!p.clip_places().0.contains_key(&ids[2]) && p.clip_places().0.len() == 2);
+    assert_eq!((0..3).map(|r| p.row_hidden(r)).collect::<Vec<_>>(), vec![false, false, true]);
+    p.group_mut(&steps).unwrap().row = 0;
+    assert_eq!((0..3).map(|r| p.row_hidden(r)).collect::<Vec<_>>(), vec![false, false, false], "Hits still shows on the first; the last has no group");
+    p.group_mut(&steps).unwrap().row = 1;
+    assert!(!p.row_hidden(1), "the sound in no group is on it");
+    p.loose_row = 0;
+    assert!(p.row_hidden(1));
+    p.loose_row = 1;
+    p.group_mut(&steps).unwrap().row = 2;
+    // By itself the timeline packs only the sounds that show.
+    p.set_rows(0);
+    p.clips[2].start_ms = 200.0;
+    assert_eq!((p.clip_places().1, place(&p, 0), place(&p, 1)), (2, (0, 0, 1), (1, 0, 1)));
+    p.clips[2].start_ms = 2000.0;
+    p.set_rows(3);
+    p.group_mut(&steps).unwrap().hidden = false;
+
     // Kept in the draft and in a session, and read back onto the same groups.
     let read = |v: &serde_json::Value| {
         let mut q = project_with(vec![]);

@@ -24,7 +24,9 @@ use crate::store::{PaletteSaved, ShelfSaved, UsedPart};
 use crate::theme::{self, AMBER, DIM, RED, TEAL};
 
 pub const MIN_PICK_S: f64 = 0.005;
-const SPEC_H: f32 = 150.0;
+/// Height of the spectrogram, unless dragged otherwise, and the least it can be.
+pub const SPEC_H: f32 = 150.0;
+pub const SPEC_H_MIN: f32 = 70.0;
 const SPEC_TICKS: f32 = 16.0;
 const USED_STRIP: f32 = 8.0;
 const USED_MAX: usize = 500;
@@ -686,7 +688,18 @@ impl App {
             self.palette_bar(ui);
             self.spectro(ui);
         });
-        self.palette.rect = Some(r.response.rect);
+        let panel = r.response.rect;
+        self.palette.rect = Some(panel);
+        // The grip over it: a taller or lower spectrogram (the picture gets what is left).
+        let (asked, reset) = crate::ui_timeline::resize_grip(ui, "palette", panel, "Drag to make the palette taller or lower. Double-click: its usual height.");
+        let mut want = asked.map(|h| (h - (panel.height() - self.spec_h)).round().min(self.spec_h_max).max(SPEC_H_MIN));
+        if reset {
+            want = Some(SPEC_H);
+        }
+        if let Some(h) = want.filter(|h| *h != self.settings.spec_h) {
+            self.settings.spec_h = h;
+            self.settings_changed();
+        }
     }
 
     /// Title, a tab per loaded recording, adding more, and closing.
@@ -829,7 +842,7 @@ impl App {
     }
 
     fn spectro(&mut self, ui: &mut egui::Ui) {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), SPEC_H), Sense::click_and_drag());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), self.spec_h), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 8.0, Color32::from_rgb(0x05, 0x05, 0x07));
         let sh = rect.height() - SPEC_TICKS;

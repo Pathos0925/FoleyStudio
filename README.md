@@ -146,7 +146,7 @@ stepping is instant.
     drag its edges to resize it), press **▶ Preview** (`P`) to hear it, then **Place at
     frame** (`Enter`) puts it on the frame showing, in the highlighted group.
   - **Fill an In–Out range**: on the timeline press `I` and `O` (or **In** / **Out**, or
-    `Shift`+drag across the timeline) to mark a range. The pick on the spectrogram now has
+    `Ctrl`+`Shift`+drag across the timeline) to mark a range. The pick on the spectrogram now has
     exactly that length: drag it along the recording to find the right bit. To make the range
     longer or shorter, drag an In or Out bracket on the timeline, or an edge of the pick: that
     side grows or shrinks in both places, in whole frames, while the other side stays. **▶ Preview with
@@ -192,8 +192,9 @@ stepping is instant.
   the highlighted group. Any one sound can also be moved into a new group of its own with
   **New group of its own…** in its group list.
 - **Several sounds at once**: `Ctrl`+click sounds (on the timeline or in the Sounds list) to
-  add them to the selection or take them out, `Ctrl`+drag a box over empty timeline to select
-  every sound it touches, or press `Ctrl+A` for all. Drag any of them and they all move
+  add them to the selection or take them out, `Shift`+drag a box to select every sound it touches
+  (`Ctrl`+drag over empty timeline adds them to the selection), or press `Ctrl+A` for all.
+  The right mouse button scrubs the timeline like the left one, and over sounds too. Drag any of them and they all move
   together, keeping their spacing (they stop at the ends of the video). A click without
   dragging selects just that one; `Esc` selects none; `Del` removes all selected.
 - **Copy and paste**: select one or more sounds and press `Ctrl+C` (or `Ctrl+X` to cut), park
@@ -244,19 +245,32 @@ different:
   read from where they are on disk rather than copied; move one and it drops off the palette.
 - Press `F1` or `?` for every keyboard shortcut. The selected sound opens an inspector in the
   Sounds list (start frame, volume, pitch, speed, fades, trim, group); the others stay one line each.
-- **Hide a group's sounds from the list.** The eye button on a group card leaves that group's
-  sounds out of the Sounds list (the header counts them as hidden). Only the list changes: they
-  still play, show on the timeline and go to Blender, and a hidden sound you select on the
-  timeline shows in the list so you can edit it. Remembered in the draft and in sessions.
+- **Hide a group.** The eye button on a group card takes that group's sounds off the timeline
+  and out of the Sounds list (the header counts them as hidden). With rows set by hand, its
+  row goes too when no other group that shows is on it, and the rows left close up. Only what
+  you see changes: the sounds still play and go to Blender. `Ctrl+A` selects the sounds in
+  sight, and hiding a group takes its sounds out of the selection; a sound added to a hidden
+  group shows the group again. Remembered in the draft and in sessions.
 - **Rows of your own on the timeline.** By itself the timeline makes as many rows as it takes
   (up to 4), each sound going on the first row with room for it. **Rows** (in the bar above
   the timeline) › **Set by hand** lets you choose instead: how many rows there are (`−` / `+`,
   up to 12) and, with the numbered buttons beside each group, which row that group's sounds are
   on. Several groups can share a row, and the sounds in no group have a row too. The
   highlighted group's card has the same buttons (**Row**). Each row shows its number and its
-  groups at its left end. Sounds that overlap on one row share its height, a strip each.
-  Only the look of the timeline changes: nothing is different in what plays or goes to
-  Blender. Remembered in the draft and in sessions, and undone with `Ctrl+Z`.
+  groups at its left end. Sounds that overlap on one row sit one over the other, and the row
+  grows to hold them, so such a row is taller than the others; turn off **Rows grow where
+  sounds overlap** in the menu for rows that are all the same height, the overlapping sounds
+  sharing it. Only the look of the timeline changes: nothing is different in what
+  plays or goes to Blender. Remembered in the draft and in sessions, and undone with `Ctrl+Z`.
+- **Sizes are yours.** Drag the small grip over the timeline to make it taller or lower, and
+  the one over the palette for a taller spectrogram; the picture gets what is left (some of it
+  always stays). Drag the side panel's left edge to make it wider. A double-click on any of
+  the three goes back to its own size. On the timeline, rows that do not all fit **scroll**:
+  `Ctrl`+scroll, the bar at their right, or a middle / `Alt` drag (which also pans).
+  `Alt`+scroll makes the **rows taller or lower** (16 to 120 px; also **Rows** › **Row
+  height**). The strip over the rows, with the video's waveform and the cues, is low when the
+  video has no sound; drag the line under it to size it (double-click: its own height again).
+  These sizes are settings of the app, not of a session.
 - **Pitch and speed apart.** Beside the pitch slider is a link button. Linked (the default),
   pitch and speed move together like tape, as on the page. Unlinked, each is its own: change
   the pitch and the length stays, or change the speed (25% to 400%) and the pitch stays, or
@@ -407,7 +421,7 @@ FoleyStudio's tests check the file formats against the test exports (sessions ro
 exactly, Blender exports and mixes match docs/FORMAT.md) and drive the real app with simulated
 mouse and keys: scrubbing, cues, moving and trimming sounds, selection, copy and paste, In and
 Out, zoom, playback, drafts, placing palette picks, undo and redo, the palette's playhead,
-and the timeline's rows.
+the timeline's rows, and scrolling and sizing the timeline and the panels.
 
 ## Licence
 
