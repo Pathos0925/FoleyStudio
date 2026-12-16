@@ -2,7 +2,7 @@
 name = "foley_studio"
 version = "0.1.0"
 edition = "2021"
-description = "FoleyStudio: mark cues and place sounds against a video, for the FoleyRec phone app and Blender"
+description = "FoleyStudio: place sound effects against a video, frame by frame, and send them to Blender"
 publish = false
 
 [[bin]]
