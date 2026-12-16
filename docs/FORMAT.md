@@ -57,6 +57,18 @@ and its entry in `sounds` adds `trim_in_ms` and `trim_out_ms` (milliseconds cut 
 file's head and tail, in the file's own time), `fade_in_ms` and `fade_out_ms` (linear fades
 at the start and end, in played time, up to 60000 each; already applied to the exported WAV) and `original` (that file's path in the zip).
 
+A sound cut in two in FoleyStudio is two takes of the same file, each trimmed to its part.
+
+A sound with a **volume line** (FoleyStudio) is exported the same way, as a WAV with the line
+written in (`takes/<name>_vol<key>.wav`, the key changing with the line), so readers need
+nothing extra. In a session its entry in `sounds` has, beside `original`, `volume_line`: the
+line's points in time order, each `[ms, volume]`: milliseconds into the original file (its own
+time, like the trims) and the gain there, on top of the sound's volume (1 leaves it as it is,
+0 is silence, at most 2). Before the first point the gain is the first point's, after the last
+the last's. Between two points the cube root of the gain goes in a straight line (a fader's
+scale: halfway from 1 to 0 is 0.125). A reader that uses `original` without knowing
+`volume_line` plays the sound without its line; the take's own `file` has it.
+
 ## Manifest
 
 ```json
@@ -152,7 +164,7 @@ Unknown fields must be ignored, so the format can grow without breaking older re
 
 FoleyStudio can route event groups to a **mix speaker**: all their sounds are mixed into one take
 (`id` `bus-<speaker id>`, `name` the speaker's name, `group` blank), made like a group mix (32-bit
-float WAV, timing, trims, fades, volume and pitch applied, the speaker's own level too) and listed
+float WAV, timing, trims, fades, volume, volume lines and pitch applied, the speaker's own level too) and listed
 in `mixed`. A group routed to a mix speaker is in that mix and not in a group mix of its own.
 
 A session's `session.json` keeps them as `speakers`: `buses` (each `id`, `name`, `attach` (as

@@ -455,7 +455,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(theme::icon(I_HISTORY, 12.0).color(FAINT));
             ui.label(theme::caps("Recent"));
-            let right_w = 348.0 + if self.p.rows > 0 { 92.0 } else { 70.0 };
+            let right_w = 456.0 + if self.p.rows > 0 { 92.0 } else { 70.0 };
             let avail = (ui.available_width() - right_w).max(80.0);
             let where_ = if self.settings.own_groups {
                 " in a group of its own".to_string()
@@ -524,6 +524,10 @@ impl App {
                     self.settings.auto_fade_on = !self.settings.auto_fade_on;
                     self.settings_changed();
                 }
+                let lines = self.tl.vol_mode;
+                if ui.add(theme::chip("Volume lines", lines)).on_hover_text("Show each sound's volume line on the timeline, to shape its volume along its length: click the line to put a point on it, drag a point to set the volume there, double-click a point to take it away (V)").clicked() {
+                    self.set_vol_mode(!lines);
+                }
                 self.rows_menu(ui);
             });
         });
@@ -570,9 +574,9 @@ impl App {
         let sections: [(&str, &[(&str, &str)]); 5] = [
             ("Playback", &[("Space", "Play / pause"), ("← →", "One frame back / forward"), ("Shift ← →", "One second back / forward"), ("[  ]", "Previous / next cue")]),
             ("Marking", &[("M", "Cue on this frame"), ("1 – 9", "Highlight an event group"), ("I  O", "Mark In / Out"), ("Esc", "Clear In and Out, or the selection")]),
-            ("Sounds", &[("A", "Add sound files here"), ("Shift 1 – 9", "Place a Recent sound here"), ("Ctrl A", "Select every sound"), ("Ctrl C / X / V", "Copy, cut, paste at this frame"), ("Del", "Remove the selected sounds or cue"), ("Ctrl Z / Y", "Undo / redo")]),
+            ("Sounds", &[("A", "Add sound files here"), ("Shift 1 – 9", "Place a Recent sound here"), ("Ctrl A", "Select every sound"), ("Ctrl C / X / V", "Copy, cut, paste at this frame"), ("S", "Cut the selected sounds in two at the playhead"), ("Shift Del", "Take In–Out out of the selected sounds"), ("V", "Volume lines on the timeline"), ("Del", "Remove the selected sounds or cue"), ("Ctrl Z / Y", "Undo / redo")]),
             ("Palette", &[("P", "Preview the pick"), ("Shift Space", "Play / pause the recording from the palette's playhead"), ("Right drag", "Slide the palette's playhead and hear it"), ("Enter", "Place the pick (or fill In–Out)"), ("Alt 1 – 9", "Switch palette sound")]),
-            ("Mouse", &[("Click / drag", "Scrub the timeline (either button; the right one over sounds too)"), ("Drag a block", "Move a sound (whole frames)"), ("Drag an edge", "Trim a sound"), ("Shift drag", "A box that selects the sounds it touches"), ("Ctrl click / drag", "Add sounds to the selection (a click also takes one out)"), ("Ctrl Shift drag", "Mark an In–Out range"), ("Wheel", "Zoom (Shift: pan)"), ("Ctrl wheel", "Scroll the rows up and down"), ("Alt wheel", "Taller / lower rows"), ("Middle / Alt drag", "Pan, and scroll the rows"), ("Double-click", "Show the whole video"), ("Drag a grip", "Size the timeline or the palette")]),
+            ("Mouse", &[("Click / drag", "Scrub the timeline (either button; the right one over sounds too)"), ("Drag a block", "Move a sound (whole frames)"), ("Drag an edge", "Trim a sound"), ("Click a volume line", "Put a point on it (drag: the volume there; double-click: take it away)"), ("Shift drag", "A box that selects the sounds it touches"), ("Ctrl click / drag", "Add sounds to the selection (a click also takes one out)"), ("Ctrl Shift drag", "Mark an In–Out range"), ("Wheel", "Zoom (Shift: pan)"), ("Ctrl wheel", "Scroll the rows up and down"), ("Alt wheel", "Taller / lower rows"), ("Middle / Alt drag", "Pan, and scroll the rows"), ("Double-click", "Show the whole video"), ("Drag a grip", "Size the timeline or the palette")]),
         ];
         let mut open = true;
         egui::Window::new(RichText::new("Keyboard shortcuts").font(theme::strong_font(16.0)))

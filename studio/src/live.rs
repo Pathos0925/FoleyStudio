@@ -3,7 +3,7 @@
 //! Every sound is a speaker of its own, following what it (or its group) is attached to. An
 //! event group marked "mix", and every mix speaker, is one speaker playing a mix of its sounds.
 //! Nothing here changes a sound: what plays in Blender is rendered from the sounds as they
-//! are set here (trims, fades, volume, pitch), into files named after what went into them, so
+//! are set here (trims, fades, volume and volume lines, pitch), into files named after what went into them, so
 //! an unchanged sound is never written twice and a changed one gets a new file Blender reloads.
 
 use std::collections::HashSet;
@@ -15,14 +15,14 @@ use serde_json::{json, Value};
 use crate::audio::mix::render_offline;
 use crate::formats::{num, Snapshot};
 use crate::model::*;
-use crate::wav::wav_of;
+use crate::wav::{wav_of, wav_shaped};
 
 pub const MIX_RATE: u32 = 48000;
 
 pub enum Source {
     /// The file as it was added.
     File(Arc<Sound>),
-    /// The played part of a sound, with its fades and any gain over 0 dB written in.
+    /// The played part of a sound, with its fades, its volume line and any gain over 0 dB written in.
     Cut { clip: Clip, gain: f64 },
     /// Several sounds mixed, with a gain on the whole.
     Mix { clips: Vec<Clip>, gain: f64 },
@@ -108,7 +108,7 @@ pub fn plan(snap: &Snapshot) -> Vec<Item> {
     for c in snap.clips.iter().filter(|c| !taken.contains(c.id.as_str()) && c.kept_ms() > 0.0) {
         let g = snap.group_of(c);
         let gain = c.gain();
-        let source = if c.is_trimmed() || c.has_fades() || c.is_stretched() || gain > 1.0 + 1e-9 {
+        let source = if c.is_shaped() || gain > 1.0 + 1e-9 {
             Source::Cut { clip: c.clone(), gain: gain.max(1.0) }
         } else {
             Source::File(c.sound.clone())
@@ -137,7 +137,7 @@ pub fn plan(snap: &Snapshot) -> Vec<Item> {
 /// Everything that decides an item's audio, as a short hash for its file name.
 fn key(item: &Item) -> String {
     let mut k = String::new();
-    let clip_key = |c: &Clip| format!("{}|{}|{}|{}|{}|{}|{}|{}|{};", c.sound.hash, c.start_ms, c.trim_in_ms, c.trim_out_ms, c.fade_in_ms, c.fade_out_ms, c.gain_db, c.pitch_st, c.muted) + &format!("{};", c.speed);
+    let clip_key = |c: &Clip| format!("{}|{}|{}|{}|{}|{}|{}|{}|{};", c.sound.hash, c.start_ms, c.trim_in_ms, c.trim_out_ms, c.fade_in_ms, c.fade_out_ms, c.gain_db, c.pitch_st, c.muted) + &format!("{};", c.speed) + &if c.has_line() { format!("line{};", c.line_key()) } else { String::new() };
     match &item.source {
         Source::File(s) => k.push_str(&s.hash),
         Source::Cut { clip, gain } => {
@@ -179,7 +179,7 @@ pub fn render_bytes(item: &Item) -> Vec<u8> {
             let (fi, fo) = c.fades();
             let bits = if c.sound.info.is_some_and(|i| i.bit_depth > 16) || *gain > 1.0 { 24 } else { 16 };
             let pb = c.playback();
-            wav_of(&pb.audio, pb.head_s, pb.kept_s, bits, fi * pb.rate / 1000.0, fo * pb.rate / 1000.0, *gain).0
+            wav_shaped(&pb.audio, pb.head_s, pb.kept_s, bits, fi * pb.rate / 1000.0, fo * pb.rate / 1000.0, *gain, pb.line.as_deref()).0
         }
         Source::Mix { clips, gain } => {
             let channels = clips.iter().map(|c| c.sound.audio.channel_count()).max().unwrap_or(1).clamp(1, 2);

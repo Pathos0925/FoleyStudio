@@ -88,6 +88,10 @@ pub struct Settings {
     pub spec_h: f32,
     /// Width of the side panel.
     pub side_w: f32,
+    /// “Mix to WAV”: the bit depth of the file (16 or 24: integers; 32: float).
+    pub mix_bits: u16,
+    /// “Mix to WAV”: the video's own sound goes into the mix as well.
+    pub mix_video_sound: bool,
 }
 
 impl Default for Settings {
@@ -111,6 +115,8 @@ impl Default for Settings {
             timeline_h: None,
             spec_h: crate::palette::SPEC_H,
             side_w: crate::app::SIDE_W,
+            mix_bits: 24,
+            mix_video_sound: false,
         }
     }
 }

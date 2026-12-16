@@ -14,7 +14,7 @@ use eframe::egui::{self, pos2, Key, Modifiers, Rect, Sense, Stroke, TextureHandl
 use serde_json::Value;
 
 use crate::audio::engine::Engine;
-use crate::audio::AudioData;
+use crate::audio::{AudioData, PlayClip};
 use crate::formats::{self, Opened, Snapshot};
 use crate::history::{History, Merge};
 use crate::model::*;
@@ -25,6 +25,8 @@ use crate::ui_timeline::TimelineState;
 use crate::video::{self, VideoInfo, VideoPlayer};
 
 pub const RECENT_MAX: usize = 12;
+/// What the status bar says while “Mix to WAV” is writing its file.
+const MIXING: &str = "Mixing to WAV";
 
 /// Results of work done on other threads.
 pub enum Job {
@@ -36,6 +38,7 @@ pub enum Job {
     ZipRead { result: Result<Opened, String> },
     Takes { token: u64, session: bool, manifest: Value, clips: Vec<Clip>, missing: Vec<String> },
     Saved { message: Result<String, String> },
+    Mixed { text: String, error: bool },
     Palette(crate::palette::PaletteJob),
     LiveReady { token: u64, msg: Value, files: Vec<PathBuf>, errors: Vec<String> },
 }
@@ -650,6 +653,93 @@ impl App {
         self.changed();
     }
 
+    // -------------------------------------------------------------- cutting
+
+    /// Cuts the selected sounds in two at the frame on screen (those it is inside of). The
+    /// pieces after the cut are the selection then, so the next cut or Delete is theirs.
+    pub fn split_here(&mut self) {
+        if !self.has_video() {
+            return;
+        }
+        let ids = self.p.selected_clips();
+        if ids.is_empty() {
+            self.say("Select a sound first: S cuts the selected sounds in two at the playhead.", false);
+            return;
+        }
+        self.split_clips(&ids);
+    }
+    /// Cuts each of `ids` in two at the frame on screen.
+    pub fn split_clips(&mut self, ids: &[String]) {
+        let at = self.now_ms();
+        let mut later = Vec::new();
+        for id in ids {
+            let Some(i) = self.p.clip_index(id) else { continue };
+            if let Some(new) = self.p.split_clip(i, at) {
+                // With Auto fade on, neither side of the cut clicks.
+                self.fade_edge(i, false);
+                self.fade_edge(i + 1, true);
+                later.push(new);
+            }
+        }
+        if later.is_empty() {
+            self.say(format!("The playhead is not inside {}: park it where the cut should be.", if ids.len() == 1 { "that sound" } else { "the selected sounds" }), false);
+            return;
+        }
+        self.p.select_clips(&later);
+        self.changed();
+    }
+    /// Takes what is between In and Out out of the selected sounds; the rest of each stays where
+    /// it is.
+    pub fn cut_out_range(&mut self) {
+        if !self.has_video() {
+            return;
+        }
+        let ids = self.p.selected_clips();
+        if ids.is_empty() {
+            self.say("Select a sound first: Shift+Del takes the part between In and Out out of the selected sounds.", false);
+            return;
+        }
+        self.cut_range_out_of(&ids);
+    }
+    pub fn cut_range_out_of(&mut self, ids: &[String]) {
+        let Some(Mark { in_ms: Some(a), out_ms: Some(b) }) = self.p.mark.filter(|_| self.p.mark_done()) else {
+            self.say("Mark In and Out first (I and O, or Ctrl+Shift+drag on the timeline): the part of the sound between them is taken out.", false);
+            return;
+        };
+        let was = self.p.clips.len();
+        let mut touched = false;
+        let mut keep: Vec<String> = Vec::new();
+        for id in ids {
+            let Some(c) = self.p.clip(id) else { continue };
+            let before = (c.start_ms, c.trim_in_ms, c.trim_out_ms);
+            let edges = self.p.cut_range(id, a, b);
+            for (edge_id, start_edge) in &edges {
+                if let Some(i) = self.p.clip_index(edge_id) {
+                    self.fade_edge(i, *start_edge);
+                }
+                if !keep.contains(edge_id) {
+                    keep.push(edge_id.clone());
+                }
+            }
+            match self.p.clip(id) {
+                Some(c) => {
+                    touched |= (c.start_ms, c.trim_in_ms, c.trim_out_ms) != before;
+                    if !keep.contains(id) {
+                        keep.push(id.clone());
+                    }
+                }
+                None => touched = true,
+            }
+        }
+        if !touched && self.p.clips.len() == was {
+            self.say(format!("In–Out is not over {}.", if ids.len() == 1 { "that sound" } else { "the selected sounds" }), false);
+            return;
+        }
+        // What is left of them stays selected.
+        self.p.select_clips(&keep);
+        self.changed();
+    }
+
     // -------------------------------------------------------------- copy and paste
 
     fn take_selected(&mut self) -> Vec<String> {
@@ -720,6 +810,7 @@ impl App {
             "load" => ("FoleyRec session, export or cue file", &["zip", "json"]),
             "sounds" | "palette" => ("Sound files", &AUDIO_EXTS),
             "cues" => ("FoleyRec cue file", &["json"]),
+            "mix" => ("WAV file", &["wav"]),
             _ => ("FoleyRec zip", &["zip"]),
         };
         let mut d = rfd::FileDialog::new().add_filter(desc, exts);
@@ -1061,6 +1152,90 @@ impl App {
         });
     }
 
+    /// Whether a mix is being written now.
+    pub fn mixing(&self) -> bool {
+        self.busy.iter().any(|b| b.1 == MIXING)
+    }
+
+    /// “Mix to WAV”: asks where to, and writes the mix there (see `mix_to`).
+    pub fn save_mix(&mut self) {
+        let Some(v) = self.p.video.clone() else { return };
+        if let Err(why) = self.mix_clips() {
+            self.say(why, true);
+            return;
+        }
+        let Some(path) = self.save_path("mix", &format!("{}_mix.wav", stem(&v.name))) else { return };
+        self.mix_to(path);
+    }
+
+    /// What goes into the mix: every sound that plays, as playback has it, and the video's own
+    /// sound after them if that is asked for. Or why there is nothing to mix.
+    fn mix_clips(&self) -> Result<(Vec<PlayClip>, Option<PlayClip>), &'static str> {
+        let clips = self.p.play_clips();
+        let video = self.video_audio.clone().filter(|_| self.settings.mix_video_sound).map(PlayClip::whole);
+        if !clips.is_empty() || video.is_some() {
+            Ok((clips, video))
+        } else if self.p.clips.is_empty() {
+            Err("Place at least one sound first: there is nothing to mix yet.")
+        } else {
+            Err("Every sound here is muted, so there is nothing to mix.")
+        }
+    }
+
+    /// Writes everything that plays as one WAV file at `path`, exactly as it is heard here:
+    /// timing, trims, fades, volume (lines and mix speakers too), pitch and speed. The file
+    /// starts where the video starts, so it lines up with it in any other program, and runs to
+    /// the video's end, or to the end of the last sound if that is later.
+    pub fn mix_to(&mut self, path: PathBuf) {
+        let (mut clips, video) = match self.mix_clips() {
+            Ok(c) => c,
+            Err(why) => return self.say(why, true),
+        };
+        let sounds = clips.len();
+        let left_out = self.p.clips.iter().filter(|c| c.kept_ms() > 0.0).count() - sounds;
+        let end_s = clips.iter().map(|c| c.end_s()).fold(self.p.duration(), f64::max);
+        let with_video = video.is_some();
+        clips.extend(video);
+        let channels = clips.iter().map(|c| c.audio.channel_count()).max().unwrap_or(1).clamp(1, 2);
+        let bits = if matches!(self.settings.mix_bits, 16 | 32) { self.settings.mix_bits } else { 24 };
+        let rate = formats::MIX_RATE;
+        let frames = ((end_s * rate as f64).ceil() as usize).max(1);
+        self.say("Mixing…", false);
+        self.spawn(MIXING, move || {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let written = std::fs::File::create(&path).and_then(|file| {
+                let done = crate::wav::write_mix(&mut std::io::BufWriter::new(file), &clips, frames, rate, channels, bits);
+                if done.is_err() {
+                    let _ = std::fs::remove_file(&path); // half a mix is no use to anyone
+                }
+                done
+            });
+            let peak = match written {
+                Ok(peak) => peak as f64,
+                Err(e) => return Job::Mixed { text: format!("Could not save “{}”: {e}", path.display()), error: true },
+            };
+            let what = match (sounds, with_video) {
+                (0, _) => "the video's sound".to_string(),
+                (n, true) => format!("{} and the video's sound", plural(n, "sound")),
+                (n, false) => plural(n, "sound"),
+            };
+            let format = if bits == 32 { "32-bit float".to_string() } else { format!("{bits}-bit") };
+            let over = 20.0 * peak.log10();
+            let loudest = if peak < 1e-6 { "silent".to_string() } else { format!("peak {} dB", signed((over * 10.0).round() / 10.0)) };
+            let muted = if left_out > 0 { format!(" {} left out.", plural(left_out, "muted sound")) } else { String::new() };
+            let clipped = peak > 1.0 && bits != 32;
+            let clip_text = if clipped {
+                format!(" At its loudest the mix is {over:.1} dB over full scale, and it was clipped there: turn the sounds down by that much, or mix to 32-bit float, which keeps it whole.")
+            } else {
+                String::new()
+            };
+            Job::Mixed {
+                text: format!("Mixed {what} into {name}: {}, {}, {} kHz, {format}, {loudest}.{muted}{clip_text}", fmt_ms(frames as f64 * 1000.0 / rate as f64), if channels == 1 { "mono" } else { "stereo" }, rate / 1000),
+                error: clipped,
+            }
+        });
+    }
+
     /// Back to an empty editor: no video, cues, sounds or palette sounds. This video's draft goes
     /// too, so opening it again starts clean. Recent sounds and settings stay.
     pub fn new_session(&mut self) {
@@ -1225,6 +1400,7 @@ impl App {
                         self.say(e, true)
                     }
                 },
+                Job::Mixed { text, error } => self.say(text, error),
                 Job::Palette(job) => self.on_palette_job(job),
                 Job::LiveReady { token, msg, files, errors } => self.on_live_ready(token, msg, files, errors),
             }
@@ -1328,6 +1504,8 @@ impl App {
                 Key::ArrowRight if m.shift => self.step_ms_by(1000.0),
                 Key::ArrowRight => self.step_frames(1),
                 Key::M => self.add_cue_here(),
+                Key::S => self.split_here(),
+                Key::V => self.set_vol_mode(!self.tl.vol_mode),
                 Key::A => self.open_dialog("sounds"),
                 Key::I => {
                     let ms = self.now_ms();
@@ -1347,6 +1525,7 @@ impl App {
                 Key::Escape if self.p.selected_clip.is_some() => self.p.select_clips(&[]),
                 Key::OpenBracket => self.jump_cue(-1),
                 Key::CloseBracket => self.jump_cue(1),
+                Key::Delete | Key::Backspace if m.shift => self.cut_out_range(),
                 Key::Delete | Key::Backspace if !self.p.selected_clips().is_empty() => {
                     let ids = self.p.selected_clips();
                     self.remove_clips(&ids);

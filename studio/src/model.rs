@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::audio::decode::{self, WavInfo};
-use crate::audio::{AudioData, PlayClip};
+use crate::audio::{line_gain, line_height, AudioData, PlayClip, VolumeLine, LINE_TOP_GAIN};
 
 pub const GROUP_COLORS: [[u8; 3]; 8] = [
     [0xF5, 0xA5, 0x24],
@@ -226,6 +226,32 @@ impl Sound {
     }
 }
 
+/// A point of a sound's volume line: the volume the sound has there. Between two points the
+/// volume goes from one to the other (in a straight line on a fader's scale, see
+/// `audio::line_gain`); before the first and after the last it stays at theirs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VolPoint {
+    /// Where it is, in the file's own time (like the trims): it stays on the audio it was put
+    /// on when the sound is moved, trimmed, cut in two or played at another speed.
+    pub ms: f64,
+    /// The gain there, on top of the sound's volume: 1 leaves it as it is, 0 is silence, up
+    /// to `LINE_TOP_GAIN`.
+    pub gain: f64,
+}
+
+impl VolPoint {
+    /// In the file and in range: the time to a thousandth of a millisecond, the gain to 1e-4.
+    pub fn clean(ms: f64, gain: f64, duration_ms: f64) -> VolPoint {
+        let ms = if ms.is_finite() { ((ms * 1e3).round() / 1e3).clamp(0.0, duration_ms.max(0.0)) } else { 0.0 };
+        let gain = if gain.is_finite() { ((gain * 1e4).round() / 1e4).clamp(0.0, LINE_TOP_GAIN) } else { 1.0 };
+        VolPoint { ms, gain }
+    }
+    /// `−6.0 dB`, or `silent`.
+    pub fn label(&self) -> String {
+        if self.gain <= 1e-4 { "silent".into() } else { format!("{} dB", signed(20.0 * self.gain.log10())) }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Clip {
     pub id: String,
@@ -251,6 +277,9 @@ pub struct Clip {
     pub created_at: Option<String>,
     /// What this sound's speaker follows in Blender; `None`: its group's choice.
     pub attach: Option<Attach>,
+    /// Its volume line: points in time order, the volume going from one to the next. Empty: the
+    /// sound's volume all through.
+    pub vol_line: Vec<VolPoint>,
 }
 
 impl Clip {
@@ -272,6 +301,7 @@ impl Clip {
             notes: String::new(),
             created_at: None,
             attach: None,
+            vol_line: Vec::new(),
         }
     }
     /// A copy with a new id (same audio and settings).
@@ -317,7 +347,68 @@ impl Clip {
     pub fn playback(&self) -> Playback {
         let k = self.stretch_factor();
         let audio = if k == 1.0 { self.sound.audio.clone() } else { crate::audio::stretch::stretched(&self.sound.hash, &self.sound.audio, k) };
-        Playback { audio, head_s: self.trim_in_ms * k / 1000.0, kept_s: self.kept_ms() * k / 1000.0, rate: self.pitch_ratio() }
+        // The volume line goes with the audio: in the stretched copy's time, if that plays.
+        let line = self.has_line().then(|| Arc::new(VolumeLine { points: self.vol_line.iter().map(|p| (p.ms * k / 1000.0, line_height(p.gain) as f32)).collect() }));
+        Playback { audio, head_s: self.trim_in_ms * k / 1000.0, kept_s: self.kept_ms() * k / 1000.0, rate: self.pitch_ratio(), line }
+    }
+
+    // -------------------------------------------------------------- the volume line
+
+    pub fn has_line(&self) -> bool {
+        !self.vol_line.is_empty()
+    }
+    /// The file time (ms) playing at video time `video_ms`.
+    pub fn file_ms_at(&self, video_ms: f64) -> f64 {
+        self.trim_in_ms + (video_ms - self.start_ms) * self.speed
+    }
+    /// The volume line's gain at a file time (1 without a line).
+    pub fn line_gain_at(&self, file_ms: f64) -> f64 {
+        let v = &self.vol_line;
+        let i = v.partition_point(|p| p.ms <= file_ms);
+        match (i.checked_sub(1).map(|k| v[k]), v.get(i)) {
+            (None, None) => 1.0,
+            (Some(p), None) | (None, Some(&p)) => p.gain,
+            (Some(a), Some(&b)) => {
+                let (ha, hb) = (line_height(a.gain), line_height(b.gain));
+                line_gain(ha + (hb - ha) * (file_ms - a.ms) / (b.ms - a.ms))
+            }
+        }
+    }
+    /// Sets the whole line: its points in the file, in range and in time order.
+    pub fn set_line(&mut self, points: impl IntoIterator<Item = (f64, f64)>) {
+        let d = self.duration_ms();
+        self.vol_line = points.into_iter().map(|(ms, gain)| VolPoint::clean(ms, gain, d)).collect();
+        self.vol_line.sort_by(|a, b| a.ms.total_cmp(&b.ms));
+    }
+    /// Adds a point, and returns its place in the line.
+    pub fn add_point(&mut self, file_ms: f64, gain: f64) -> usize {
+        let p = VolPoint::clean(file_ms, gain, self.duration_ms());
+        let i = self.vol_line.partition_point(|q| q.ms <= p.ms);
+        self.vol_line.insert(i, p);
+        i
+    }
+    /// Moves point `i`: it stays between its neighbours (a millisecond clear of them) and in
+    /// the part of the file that plays.
+    pub fn move_point(&mut self, i: usize, file_ms: f64, gain: f64) {
+        if i >= self.vol_line.len() {
+            return;
+        }
+        let d = self.duration_ms();
+        let before = if i > 0 { self.vol_line[i - 1].ms + 1.0 } else { 0.0 };
+        let after = self.vol_line.get(i + 1).map_or(d, |p| p.ms - 1.0);
+        let (lo, hi) = (before.max(self.trim_in_ms), after.min(d - self.trim_out_ms));
+        // (Between neighbours first: a point trimmed away next to it must not let it jump past.)
+        let ms = if hi >= lo { file_ms.clamp(lo, hi) } else { self.vol_line[i].ms };
+        self.vol_line[i] = VolPoint::clean(ms, gain, d);
+    }
+    /// What its volume line is, in a few characters, for the names of files made from it.
+    pub fn line_key(&self) -> String {
+        let text: String = self.vol_line.iter().map(|p| format!("{}:{};", p.ms, p.gain)).collect();
+        content_hash(text.as_bytes())[..8].to_string()
+    }
+    /// Whether what plays is not simply its file: a WAV is written of it for Blender.
+    pub fn is_shaped(&self) -> bool {
+        self.is_trimmed() || self.has_fades() || self.is_stretched() || self.has_line()
     }
     pub fn kept_ms(&self) -> f64 {
         (self.duration_ms() - self.trim_in_ms - self.trim_out_ms).max(0.0)
@@ -361,6 +452,7 @@ impl Clip {
             gain: self.gain() as f32,
             fade_in_s: fi / 1000.0,
             fade_out_s: fo / 1000.0,
+            line: pb.line,
         }
     }
 }
@@ -372,6 +464,8 @@ pub struct Playback {
     pub head_s: f64,
     pub kept_s: f64,
     pub rate: f64,
+    /// The sound's volume line, in `audio`'s time.
+    pub line: Option<Arc<VolumeLine>>,
 }
 
 // ------------------------------------------------------------------ the project
@@ -674,6 +768,66 @@ impl Project {
         let out = if end >= file_end - 0.01 { 0.0 } else { c.duration_ms() - c.trim_in_ms - (end - c.start_ms) * rate };
         let tin = c.trim_in_ms;
         c.set_trim(tin, out);
+    }
+    /// Cuts sound `i` in two at video time `at_ms` (inside it): it ends there, and a new sound
+    /// with the rest of the file begins there, with the same settings. Nothing is cut from the
+    /// file: each piece is the whole file trimmed, so either edge can be dragged back out.
+    /// Returns the later piece's id.
+    pub fn split_clip(&mut self, i: usize, at_ms: f64) -> Option<String> {
+        let c = &self.clips[i];
+        if !(at_ms >= c.start_ms + 1.0 && at_ms <= c.end_ms() - 1.0) {
+            return None;
+        }
+        let cut = c.file_ms_at(at_ms);
+        let mut later = c.duplicate();
+        later.start_ms = at_ms;
+        later.set_trim(cut, c.trim_out_ms);
+        later.fade_in_ms = 0.0; // the fade in stays at the start, the fade out goes to the end
+        let id = later.id.clone();
+        let c = &mut self.clips[i];
+        let (tin, d) = (c.trim_in_ms, c.duration_ms());
+        c.set_trim(tin, d - cut);
+        c.fade_out_ms = 0.0;
+        self.clips.insert(i + 1, later);
+        Some(id)
+    }
+    /// Takes the part between video times `a_ms` and `b_ms` out of a sound. What is left of it
+    /// stays where it is: the sound is trimmed, cut in two around the gap, or (all of it
+    /// inside) removed. Returns the edges cut: (sound id, whether it is its start).
+    pub fn cut_range(&mut self, id: &str, a_ms: f64, b_ms: f64) -> Vec<(String, bool)> {
+        let Some(i) = self.clip_index(id) else { return Vec::new() };
+        let (start, end) = (self.clips[i].start_ms, self.clips[i].end_ms());
+        if b_ms <= a_ms || b_ms <= start + 0.5 || a_ms >= end - 0.5 {
+            return Vec::new();
+        }
+        let (head, tail) = (a_ms > start + 0.5, b_ms < end - 0.5); // what is left before and after
+        match (head, tail) {
+            (false, false) => {
+                self.remove_clips(&[id.to_string()]);
+                Vec::new()
+            }
+            (false, true) => {
+                let c = &mut self.clips[i];
+                let (cut, out) = (c.file_ms_at(b_ms), c.trim_out_ms);
+                c.start_ms = b_ms;
+                c.set_trim(cut, out);
+                vec![(id.to_string(), true)]
+            }
+            (true, false) => {
+                let c = &mut self.clips[i];
+                let (tin, left) = (c.trim_in_ms, c.duration_ms() - c.file_ms_at(a_ms));
+                c.set_trim(tin, left);
+                vec![(id.to_string(), false)]
+            }
+            (true, true) => {
+                let Some(later) = self.split_clip(i, a_ms) else { return Vec::new() };
+                let c = &mut self.clips[i + 1];
+                let (cut, out) = (c.file_ms_at(b_ms), c.trim_out_ms);
+                c.start_ms = b_ms;
+                c.set_trim(cut, out);
+                vec![(id.to_string(), false), (later, true)]
+            }
+        }
     }
     /// The row a group's sounds are on (`group` empty or gone: the sounds in no group), with the
     /// rows set by hand.

@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use crate::audio::mix::render_offline;
 use crate::model::*;
-use crate::wav::wav_of;
+use crate::wav::{wav_of, wav_shaped};
 use crate::zipio::{write_stored, ZipReader};
 
 /// A number as JavaScript writes it: whole numbers without ".0" (the phone app reads integers).
@@ -196,7 +196,7 @@ pub struct Mix {
 pub const MIX_RATE: u32 = 48000;
 
 /// Renders a group's sounds into one 32-bit float WAV, exactly as heard: timing, trims, fades,
-/// volume and pitch. Muted sounds are left out (unless all are muted).
+/// volume (and volume lines) and pitch. Muted sounds are left out (unless all are muted).
 pub fn render_mix(snap: &Snapshot, g: &Group) -> Option<Mix> {
     let all: Vec<&Clip> = snap.clips.iter().filter(|c| c.group == g.id && c.kept_ms() > 0.0).collect();
     if all.is_empty() {
@@ -297,16 +297,18 @@ pub fn build_zip(snap: &Snapshot, as_session: bool) -> Built {
         let ext = file_ext(&c.sound.file_name);
         let base = safe_base(&stem(&c.sound.file_name), "sound");
         let pb = c.playback();
-        let (path, info) = if c.is_trimmed() || c.has_fades() || c.is_stretched() {
-            // A WAV of the part that plays, with its fades (and time-stretched, if its pitch and
-            // speed are apart), named after them so a change is a new file and Blender loads it afresh.
+        let (path, info) = if c.is_shaped() {
+            // A WAV of the part that plays, with its fades and its volume line (and time-stretched,
+            // if its pitch and speed are apart), named after them so a change is a new file and
+            // Blender loads it afresh.
             let cut = if c.is_trimmed() { format!("_trim{}-{}", c.trim_in_ms.round(), c.trim_out_ms.round()) } else { String::new() };
             let fades = if c.has_fades() { format!("_fade{}-{}", c.fade_in_ms, c.fade_out_ms) } else { String::new() };
             let stretch = if c.is_stretched() { format!("_stretch{}", crate::audio::stretch::factor_key(c.stretch_factor())) } else { String::new() };
-            let name = unique(&format!("{base}{cut}{fades}{stretch}"), ".wav");
+            let line = if c.has_line() { format!("_vol{}", c.line_key()) } else { String::new() };
+            let name = unique(&format!("{base}{cut}{fades}{stretch}{line}"), ".wav");
             let (fi, fo) = c.fades();
             let bits = if c.sound.info.is_some_and(|i| i.bit_depth > 16) { 24 } else { 16 };
-            let (wav, info) = wav_of(&pb.audio, pb.head_s, pb.kept_s, bits, fi * pb.rate / 1000.0, fo * pb.rate / 1000.0, 1.0);
+            let (wav, info) = wav_shaped(&pb.audio, pb.head_s, pb.kept_s, bits, fi * pb.rate / 1000.0, fo * pb.rate / 1000.0, 1.0, pb.line.as_deref());
             originals.push((c.id.clone(), format!("originals/{}", unique(&base, &ext)), c.sound.bytes.clone()));
             files.push((format!("takes/{name}"), Arc::new(wav)));
             (format!("takes/{name}"), Some(info))
@@ -445,6 +447,9 @@ fn session_info(snap: &Snapshot, originals: &[(String, String, Arc<Vec<u8>>)]) -
             e.insert("trim_out_ms".into(), num(c.trim_out_ms));
             e.insert("fade_in_ms".into(), num(c.fade_in_ms));
             e.insert("fade_out_ms".into(), num(c.fade_out_ms));
+            if c.has_line() {
+                e.insert("volume_line".into(), line_json(&c.vol_line));
+            }
             e.insert("original".into(), json!(path));
         }
         sounds.insert(c.id.clone(), Value::Object(e));
@@ -537,6 +542,7 @@ pub fn load_takes(opened: &Opened) -> (Vec<Clip>, Vec<String>) {
                     c.set_trim(f(&e["trim_in_ms"]).unwrap_or(0.0), f(&e["trim_out_ms"]).unwrap_or(0.0));
                     c.fade_in_ms = clean_fade(f(&e["fade_in_ms"]).unwrap_or(0.0));
                     c.fade_out_ms = clean_fade(f(&e["fade_out_ms"]).unwrap_or(0.0));
+                    c.set_line(read_line(&e["volume_line"]));
                 }
             }
             c.gain_db = clamp_to(GAIN_DB, f(&e["gain_db"]).unwrap_or(0.0));
@@ -580,6 +586,7 @@ pub fn draft_json(p: &Project) -> Value {
             "trim_in_ms": num(c.trim_in_ms), "trim_out_ms": num(c.trim_out_ms),
             "fade_in_ms": num(c.fade_in_ms), "fade_out_ms": num(c.fade_out_ms),
             "notes": c.notes, "created_at": c.created_at, "attach": crate::live::attach_json(&c.attach),
+            "volume_line": line_json(&c.vol_line),
         })).collect::<Vec<_>>(),
     });
     d
@@ -625,9 +632,22 @@ pub fn draft_clips(draft: &Value, load_blob: &dyn Fn(&str) -> Option<Vec<u8>>) -
         c.set_trim(f(&meta["trim_in_ms"]).unwrap_or(0.0), f(&meta["trim_out_ms"]).unwrap_or(0.0));
         c.fade_in_ms = clean_fade(f(&meta["fade_in_ms"]).unwrap_or(0.0));
         c.fade_out_ms = clean_fade(f(&meta["fade_out_ms"]).unwrap_or(0.0));
+        c.set_line(read_line(&meta["volume_line"]));
         clips.push(c);
     }
     (clips, lost)
+}
+
+/// A sound's volume line as it is kept in session.json and drafts (`volume_line`): its points in
+/// time order, each `[ms, volume]`: milliseconds into the sound's file, and the gain there (1:
+/// the sound's own volume, 0: silence, at most 2).
+pub fn line_json(line: &[VolPoint]) -> Value {
+    Value::Array(line.iter().map(|p| json!([num(p.ms), num(p.gain)])).collect())
+}
+
+/// Reads `line_json` back, as (ms, gain), leaving out anything that is not a point.
+pub fn read_line(v: &Value) -> Vec<(f64, f64)> {
+    v.as_array().into_iter().flatten().filter_map(|p| Some((f(p.get(0)?)?, f(p.get(1)?)?))).collect()
 }
 
 pub fn valid_view(v: &Value) -> Option<[f64; 2]> {

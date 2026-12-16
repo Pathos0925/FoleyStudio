@@ -74,8 +74,13 @@ pub fn mix_into(clips: &[PlayClip], out: &mut [f32], out_channels: usize, out_ra
         let left = &audio.channels[0];
         let right = audio.channels.get(1);
         let flat = clip.fade_in_s <= 0.0 && clip.fade_out_s <= 0.0;
+        // The volume line is followed in the file's time, so it stays on the audio it shapes.
+        let mut line = clip.line.as_deref().filter(|l| !l.points.is_empty()).map(|l| l.walk(pos / sr));
         for i in i0..i1 {
-            let gain = if flat { clip.gain } else { clip.level(t0 + i as f64 * dv) };
+            let mut gain = if flat { clip.gain } else { clip.level(t0 + i as f64 * dv) };
+            if let Some(walk) = &mut line {
+                gain *= walk.gain(pos / sr);
+            }
             let o = &mut out[i * out_channels..(i + 1) * out_channels];
             let l = sample_at(left, pos) * gain;
             match (right, out_channels) {
@@ -95,14 +100,14 @@ pub fn mix_into(clips: &[PlayClip], out: &mut [f32], out_channels: usize, out_ra
     }
 }
 
-/// Renders `frames` frames of the clips from video time `start_s` at normal speed, for the
-/// group mixdown. Nothing is clipped (the result is float).
-pub fn render_offline(clips: &[PlayClip], start_s: f64, frames: usize, out_rate: u32, out_channels: usize) -> AudioData {
+/// Renders `frames` frames of the clips from video time `start_s` at normal speed, handing
+/// them to `each` a block of interleaved frames at a time, in order. Stops at its first error.
+/// Every mix that is written goes through here, so they all come out the same.
+pub fn render_blocks<E>(clips: &[PlayClip], start_s: f64, frames: usize, out_rate: u32, out_channels: usize, mut each: impl FnMut(&[f32]) -> Result<(), E>) -> Result<(), E> {
     let ch = out_channels.max(1);
-    let mut channels: Vec<Vec<f32>> = (0..ch).map(|_| vec![0f32; frames]).collect();
     // In blocks, so a long mix never needs a second full-size interleaved copy.
     const BLOCK: usize = 65536;
-    let mut buf = vec![0f32; BLOCK * ch];
+    let mut buf = vec![0f32; BLOCK.min(frames) * ch];
     let dv = 1.0 / out_rate.max(1) as f64;
     let mut done = 0;
     while done < frames {
@@ -110,12 +115,24 @@ pub fn render_offline(clips: &[PlayClip], start_s: f64, frames: usize, out_rate:
         let block = &mut buf[..n * ch];
         block.fill(0.0);
         mix_into(clips, block, ch, out_rate, start_s + done as f64 * dv, 1.0);
-        for (k, frame) in block.chunks_exact(ch).enumerate() {
-            for (c, v) in frame.iter().enumerate() {
-                channels[c][done + k] = *v;
-            }
-        }
+        each(block)?;
         done += n;
     }
+    Ok(())
+}
+
+/// Renders `frames` frames of the clips from video time `start_s` at normal speed, for the
+/// group mixdown. Nothing is clipped (the result is float).
+pub fn render_offline(clips: &[PlayClip], start_s: f64, frames: usize, out_rate: u32, out_channels: usize) -> AudioData {
+    let ch = out_channels.max(1);
+    let mut channels: Vec<Vec<f32>> = (0..ch).map(|_| Vec::with_capacity(frames)).collect();
+    let _ = render_blocks(clips, start_s, frames, out_rate, ch, |block| {
+        for frame in block.chunks_exact(ch) {
+            for (c, v) in frame.iter().enumerate() {
+                channels[c].push(*v);
+            }
+        }
+        Ok::<(), std::convert::Infallible>(())
+    });
     AudioData { rate: out_rate, channels }
 }

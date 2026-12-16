@@ -523,7 +523,7 @@ impl App {
     // -------------------------------------------------------------- previewing
 
     fn preview_clip(&self, from: f64, to: f64, in_s: f64) -> Option<PlayClip> {
-        Some(PlayClip { audio: self.palette.audio.clone()?, start_s: in_s, head_s: from, kept_s: to - from, pitch: 1.0, gain: self.palette.boost_gain() as f32, fade_in_s: 0.0, fade_out_s: 0.0 })
+        Some(PlayClip { audio: self.palette.audio.clone()?, start_s: in_s, head_s: from, kept_s: to - from, pitch: 1.0, gain: self.palette.boost_gain() as f32, fade_in_s: 0.0, fade_out_s: 0.0, line: None })
     }
     pub fn stop_preview(&mut self) {
         let Some(p) = self.palette.preview.take() else { return };

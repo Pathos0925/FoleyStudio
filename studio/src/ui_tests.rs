@@ -1130,3 +1130,294 @@ fn timeline_and_panel_sizes() {
     drop(h);
     let _ = std::fs::remove_dir_all(&data);
 }
+
+#[test]
+fn cutting_sounds_and_volume_lines() {
+    use crate::model::{Mark, VolPoint};
+    use egui_kittest::kittest::Queryable;
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-cut-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), "{\"link_port\": 7927, \"auto_fade_on\": true, \"auto_fade_ms\": 12}").unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv"), dir.join("SphereBounceRender.foleyrec.zip")];
+    // (Short steps, so that two clicks in a row are a double-click.)
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video and the export's two sounds", |a| a.has_video() && a.p.clips.len() == 2);
+    h.run_steps(3);
+    {
+        let a = h.state_mut();
+        a.history.reset(&a.p);
+    }
+    let key = |h: &mut Harness<'_, App>, m: Modifiers, k: Key| {
+        h.key_press_modifiers(m, k);
+        h.step();
+    };
+    let take1 = clip_id(h.state(), "Take 1");
+    let take2 = clip_id(h.state(), "Take 2");
+    let (start, end) = { let c = h.state().p.clip(&take1).unwrap(); (c.start_ms, c.end_ms()) };
+    let (first, last) = (h.state().p.frame_of_ms(start), h.state().p.frame_of_ms(end));
+    assert!(last - first >= 12, "Take 1 is long enough to cut up: frames {first} to {last}");
+
+    // S with nothing selected says what it is for; with the playhead outside the sound, where to park.
+    key(&mut h, Modifiers::NONE, Key::S);
+    assert!(notice(h.state()).starts_with("Select a sound first"), "{}", notice(h.state()));
+    let r = h.state().clip_rect(&take1).unwrap();
+    click(&mut h, r.center(), Modifiers::NONE);
+    assert_eq!(h.state().p.selected_clips(), vec![take1.clone()]);
+    h.state_mut().seek_frame(last + 3);
+    key(&mut h, Modifiers::NONE, Key::S);
+    assert!(notice(h.state()).starts_with("The playhead is not inside"), "{}", notice(h.state()));
+    assert_eq!(h.state().p.clips.len(), 2);
+
+    // Parked inside it, S cuts it in two there. The later piece is selected; with Auto fade on,
+    // both sides of the cut are faded.
+    let cut = first + 4;
+    h.state_mut().seek_frame(cut);
+    h.step();
+    key(&mut h, Modifiers::NONE, Key::S);
+    let at = h.state().p.ms_of_frame(cut);
+    assert_eq!(h.state().p.clips.len(), 3);
+    let later = h.state().p.selected_clips();
+    assert_eq!(later.len(), 1);
+    let (a, b) = (h.state().p.clip(&take1).unwrap().clone(), h.state().p.clip(&later[0]).unwrap().clone());
+    assert_eq!((a.start_ms, a.end_ms(), b.start_ms), (start, at, at));
+    assert!((b.end_ms() - end).abs() < 1e-6 && b.name == "Take 1");
+    assert_eq!((a.fade_out_ms, b.fade_in_ms), (12.0, 12.0));
+    // Each piece has a block of its own, one after the other.
+    h.run_steps(2);
+    let (ra, rb) = (h.state().clip_rect(&take1).unwrap(), h.state().clip_rect(&later[0]).unwrap());
+    assert!((ra.right() - rb.left()).abs() < 1.0 && rb.width() > 4.0, "{ra:?} {rb:?}");
+    key(&mut h, Modifiers::CTRL, Key::Z);
+    assert_eq!(notice(h.state()), "Undid cutting “Take 1”.");
+    assert_eq!((h.state().p.clips.len(), h.state().p.clip(&take1).unwrap().end_ms(), h.state().p.clip(&take1).unwrap().fade_out_ms), (2, end, 0.0));
+    key(&mut h, Modifiers::CTRL, Key::Y);
+    assert_eq!(h.state().p.clips.len(), 3);
+
+    // The inspector's button does the same, on the sound that is open.
+    h.state_mut().seek_frame(cut + 4);
+    h.run_steps(3);
+    let split = h.get_by_label("Split here").rect().center();
+    click(&mut h, split, Modifiers::NONE);
+    assert_eq!(h.state().p.clips.len(), 4);
+    let third = h.state().p.selected_clips()[0].clone();
+    assert_eq!(h.state().p.clip(&third).unwrap().start_ms, h.state().p.ms_of_frame(cut + 4));
+    // The middle piece, selected and deleted: the sound has a gap there.
+    let middle = h.state().clip_rect(&later[0]).unwrap().center();
+    click(&mut h, middle, Modifiers::NONE);
+    key(&mut h, Modifiers::NONE, Key::Delete);
+    assert!(h.state().p.clip(&later[0]).is_none() && h.state().p.clips.len() == 3);
+
+    // In and Out over a part of a sound, Shift+Del: that part is taken out, the rest stays put.
+    let (s3, e3) = { let c = h.state().p.clip(&third).unwrap(); (c.start_ms, c.end_ms()) };
+    let f3 = h.state().p.frame_of_ms(s3);
+    let block = h.state().clip_rect(&third).unwrap().center();
+    click(&mut h, block, Modifiers::NONE);
+    key(&mut h, Modifiers::SHIFT, Key::Delete);
+    assert!(notice(h.state()).starts_with("Mark In and Out first"), "{}", notice(h.state()));
+    h.state_mut().seek_frame(f3 + 1);
+    key(&mut h, Modifiers::NONE, Key::I);
+    h.state_mut().seek_frame(f3 + 2);
+    key(&mut h, Modifiers::NONE, Key::O);
+    let (from, to) = (h.state().p.ms_of_frame(f3 + 1), h.state().p.ms_of_frame(f3 + 3));
+    assert_eq!(h.state().p.mark, Some(Mark { in_ms: Some(from), out_ms: Some(to) }));
+    key(&mut h, Modifiers::SHIFT, Key::Delete);
+    assert_eq!(h.state().p.clips.len(), 4);
+    let pieces = h.state().p.selected_clips();
+    assert_eq!(pieces.len(), 2, "what is left of it stays selected");
+    let (a, b) = (h.state().p.clip(&pieces[0]).unwrap().clone(), h.state().p.clip(&pieces[1]).unwrap().clone());
+    assert_eq!((a.id.as_str(), a.start_ms, a.end_ms(), b.start_ms), (third.as_str(), s3, from, to));
+    assert!((b.end_ms() - e3).abs() < 1e-6);
+    key(&mut h, Modifiers::CTRL, Key::Z);
+    assert_eq!(h.state().p.clips.len(), 3);
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(h.state().p.mark, None);
+
+    // Volume lines: V shows every sound's line, on rows tall enough to work on.
+    let low = h.state().tl.row_heights[0];
+    key(&mut h, Modifiers::NONE, Key::V);
+    h.run_steps(3);
+    assert!(h.state().tl.vol_mode && notice(h.state()).starts_with("Volume lines"));
+    assert!(low < crate::ui_timeline::VOL_LANE && h.state().tl.row_heights[0] >= crate::ui_timeline::VOL_LANE, "{low} {:?}", h.state().tl.row_heights);
+    // A click on a sound's line puts a point there, at the volume the line has: nothing is heard yet.
+    let (trim_in, kept) = { let c = h.state().p.clip(&take2).unwrap(); (c.trim_in_ms, c.kept_ms()) };
+    let on_line = h.state().line_pos_at(&take2, trim_in + kept * 0.5).unwrap();
+    click(&mut h, on_line, Modifiers::NONE);
+    let line = h.state().p.clip(&take2).unwrap().vol_line.clone();
+    assert_eq!(line.len(), 1);
+    assert!((line[0].ms - (trim_in + kept * 0.5)).abs() < kept * 0.01 && line[0].gain == 1.0, "{line:?}");
+    assert_eq!(h.state().p.selected_clips(), vec![take2.clone()], "its sound is the selected one");
+    // Dragged down and along, the sound is quieter there; the block itself has not moved.
+    let (at2, was) = (h.state().p.clip(&take2).unwrap().start_ms, h.state().line_point_pos(&take2, 0).unwrap());
+    drag(&mut h, was, was + vec2(12.0, 22.0), Modifiers::NONE);
+    let moved = h.state().p.clip(&take2).unwrap().vol_line[0];
+    assert!(moved.gain < 0.6 && moved.gain > 0.05 && moved.ms > line[0].ms, "{moved:?}");
+    assert_eq!(h.state().p.clip(&take2).unwrap().start_ms, at2);
+    let now = h.state().line_point_pos(&take2, 0).unwrap();
+    assert!((now - (was + vec2(12.0, 22.0))).length() < 1.5, "the point is under the pointer: {now:?}");
+    // That is what plays.
+    let played = h.state().p.clip(&take2).unwrap().play_clip();
+    assert_eq!(played.line.as_ref().map(|l| l.points.len()), Some(1));
+    key(&mut h, Modifiers::CTRL, Key::Z);
+    assert_eq!(notice(h.state()), "Undid shaping the volume of “Take 2”.");
+    assert_eq!(h.state().p.clip(&take2).unwrap().vol_line, vec![VolPoint { ms: line[0].ms, gain: 1.0 }], "the drag is one step, the click that put the point there another");
+    key(&mut h, Modifiers::CTRL, Key::Y);
+    assert_eq!(h.state().p.clip(&take2).unwrap().vol_line, vec![moved]);
+    // A point dragged up to about the sound's own volume is on it exactly; never above +6 dB.
+    let here = h.state().line_point_pos(&take2, 0).unwrap();
+    let before = h.state().line_pos_at(&take2, trim_in).unwrap().y;
+    assert!((before - here.y).abs() < 0.01, "before its first point the line is level with it: {before} {here:?}");
+    let block = h.state().clip_rect(&take2).unwrap();
+    let own = block.top() + 3.0 + (1.0 - 0.5f32.cbrt()) * (block.height() - 6.0);
+    drag(&mut h, here, pos2(here.x, own + 2.0), Modifiers::NONE);
+    assert_eq!(h.state().p.clip(&take2).unwrap().vol_line[0].gain, 1.0);
+    let here = h.state().line_point_pos(&take2, 0).unwrap();
+    drag(&mut h, here, pos2(here.x, block.top() - 30.0), Modifiers::NONE);
+    assert_eq!(h.state().p.clip(&take2).unwrap().vol_line[0].gain, 2.0);
+    // A second point, earlier: the line has them in time order. A point cannot pass its neighbour.
+    let early = h.state().line_pos_at(&take2, trim_in + kept * 0.2).unwrap();
+    click(&mut h, early, Modifiers::NONE);
+    let line = h.state().p.clip(&take2).unwrap().vol_line.clone();
+    assert!(line.len() == 2 && line[0].ms < line[1].ms && (line[0].ms - (trim_in + kept * 0.2)).abs() < kept * 0.01, "{line:?}");
+    let p0 = h.state().line_point_pos(&take2, 0).unwrap();
+    drag(&mut h, p0, pos2(block.right() - 12.0, block.bottom() + 40.0), Modifiers::NONE);
+    let line = h.state().p.clip(&take2).unwrap().vol_line.clone();
+    assert_eq!((line[0].ms, line[0].gain), (line[1].ms - 1.0, 0.0), "up against the next point, and silent");
+    // A double-click on a point takes it away (and does not zoom the timeline out).
+    h.state_mut().p.view = [0.0, 0.9];
+    h.run_steps(2);
+    let p1 = h.state().line_point_pos(&take2, 1).unwrap();
+    click(&mut h, p1, Modifiers::NONE);
+    click(&mut h, p1, Modifiers::NONE);
+    h.run_steps(2);
+    let line = h.state().p.clip(&take2).unwrap().vol_line.clone();
+    assert_eq!((line.len(), line[0].gain, h.state().p.view), (1, 0.0, [0.0, 0.9]), "{line:?}");
+    h.state_mut().p.view = [0.0, 1.0];
+    h.run_steps(2);
+    // Away from the line a block still drags as a block, and its edges still trim.
+    let r = h.state().clip_rect(&take1).unwrap();
+    let dx = h.state().timeline_x(3.0 / 24.0) - h.state().timeline_x(0.0);
+    let body = pos2(r.center().x, r.bottom() - 10.0);
+    drag(&mut h, body, body + vec2(dx, 0.0), Modifiers::NONE);
+    let c = h.state().p.clip(&take1).unwrap();
+    assert_eq!((c.start_ms, c.vol_line.len()), (h.state().p.ms_of_frame(first + 3), 0));
+
+    // The inspector says how many points the open sound's line has, and clears it.
+    let low_on_it = h.state().clip_rect(&take2).unwrap().center() + vec2(0.0, 12.0);
+    click(&mut h, low_on_it, Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(h.state().p.selected_clips(), vec![take2.clone()]);
+    assert!(h.query_by_label("1 point").is_some());
+    let clear = h.query_all_by_label("clear").map(|n| n.rect().center()).last().unwrap();
+    click(&mut h, clear, Modifiers::NONE);
+    assert!(h.state().p.clip(&take2).unwrap().vol_line.is_empty());
+    key(&mut h, Modifiers::CTRL, Key::Z);
+    assert_eq!(h.state().p.clip(&take2).unwrap().vol_line.len(), 1);
+    // The chip over the timeline puts the lines away again; the rows are as low as they were, and
+    // a click where a line was does nothing to it.
+    let chip = h.get_by_label("Volume lines").rect().center();
+    click(&mut h, chip, Modifiers::NONE);
+    h.run_steps(3);
+    assert!(!h.state().tl.vol_mode);
+    assert_eq!(h.state().tl.row_heights[0], low);
+    let r = h.state().clip_rect(&take2).unwrap();
+    click(&mut h, r.center(), Modifiers::NONE);
+    assert_eq!(h.state().p.clip(&take2).unwrap().vol_line.len(), 1);
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn mix_to_wav() {
+    use crate::audio::{decode::decode, mix::render_offline, AudioData};
+    use egui_kittest::kittest::Queryable;
+    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::env::temp_dir().join(format!("foleystudio-mix-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("settings.json"), "{\"link_port\": 7931}").unwrap();
+    std::env::set_var("FOLEYSTUDIO_DATA_DIR", &data);
+    let dir = repo("test_recordings/blender_sphere_bounce");
+    let files = vec![dir.join("SphereBounceRender.mkv"), dir.join("SphereBounceRender.foleyrec.zip")];
+    let mut h = Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(move |cc| App::new(cc, files));
+    wait(&mut h, "the video and the export's two sounds", |a| a.has_video() && a.p.clips.len() == 2);
+    h.run_steps(3);
+
+    // The header's button opens the choices, which stay open while they are made.
+    assert_eq!(h.state().settings.mix_bits, 24);
+    let open = h.get_by_label_contains("Mix to WAV").rect().center();
+    click(&mut h, open, Modifiers::NONE);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Save WAV").is_some());
+    for (label, bits) in [("32-bit float", 32), ("16-bit", 16)] {
+        let choice = h.get_by_label(label).rect().center();
+        click(&mut h, choice, Modifiers::NONE);
+        h.run_steps(3);
+        assert_eq!(h.state().settings.mix_bits, bits);
+    }
+    // This video has no sound of its own to put in.
+    let with_video = h.get_by_label("With the video's own sound").rect().center();
+    click(&mut h, with_video, Modifiers::NONE);
+    h.run_steps(3);
+    assert!(!h.state().settings.mix_video_sound && h.query_by_label_contains("Save WAV").is_some());
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    // The file is what playback mixes: from the video's start to its end, or the last sound's.
+    let read = |path: &std::path::Path| decode(&std::fs::read(path).unwrap(), "mix.wav").unwrap();
+    let clips = h.state().p.play_clips();
+    let end_s = clips.iter().map(|c| c.end_s()).fold(h.state().p.duration(), f64::max);
+    let frames = (end_s * 48000.0).ceil() as usize;
+    let channels = clips.iter().map(|c| c.audio.channel_count()).max().unwrap().min(2);
+    let heard = render_offline(&clips, 0.0, frames, 48000, channels);
+    let path = data.join("mix.wav");
+    h.state_mut().mix_to(path.clone());
+    wait(&mut h, "the mix", |a| notice(a).starts_with("Mixed "));
+    let said = notice(h.state());
+    assert!(said.starts_with("Mixed 2 sounds into mix.wav: ") && said.contains("48 kHz, 16-bit, peak "), "{said}");
+    assert!(!h.state().mixing() && !h.state().notice.as_ref().unwrap().error);
+    let mix = read(&path);
+    assert_eq!((mix.rate, mix.channel_count(), mix.frames()), (48000, channels, frames));
+    assert!(heard.peak_between(0.0, end_s) > 0.01, "the sounds are heard");
+    for (a, b) in mix.channels.iter().zip(&heard.channels) {
+        assert!(a.iter().zip(b).all(|(x, y)| (x - y.clamp(-1.0, 1.0)).abs() < 1.0 / 32000.0), "what is heard, to 16 bits");
+    }
+
+    // With the video's own sound, that is in it as well; a sound that is muted is not.
+    let hum = AudioData { rate: 48000, channels: vec![vec![0.25; 48000]] };
+    h.state_mut().video_audio = Some(std::sync::Arc::new(hum));
+    h.state_mut().settings.mix_video_sound = true;
+    h.state_mut().settings.mix_bits = 32;
+    h.state_mut().p.clips[0].muted = true;
+    let (left, quiet_at) = {
+        let a = h.state();
+        let left = a.p.play_clips();
+        // Somewhere in the hum's second that no sound still playing covers, if there is one.
+        let quiet_at = (0..48).map(|i| i as f64 / 48.0).find(|t| left.iter().all(|c| *t < c.start_s - 0.01 || *t > c.end_s() + 0.01));
+        (left, quiet_at)
+    };
+    assert_eq!(left.len(), 1);
+    let path2 = data.join("mix with video.wav");
+    h.state_mut().mix_to(path2.clone());
+    wait(&mut h, "the mix with the video's sound", |a| notice(a).contains("and the video's sound"));
+    let said = notice(h.state());
+    assert!(said.starts_with("Mixed 1 sound and the video's sound into mix with video.wav: ") && said.contains("32-bit float") && said.contains("1 muted sound left out."), "{said}");
+    let mix = read(&path2);
+    assert_eq!(mix.frames(), frames.max((left[0].end_s().max(h.state().p.duration()) * 48000.0).ceil() as usize));
+    if let Some(t) = quiet_at {
+        assert_eq!(mix.channels[0][(t * 48000.0) as usize], 0.25, "the hum alone at {t} s");
+    }
+
+    // Nothing that plays: nothing is written.
+    h.state_mut().settings.mix_video_sound = false;
+    h.state_mut().p.clips[1].muted = true;
+    let path3 = data.join("nothing.wav");
+    h.state_mut().mix_to(path3.clone());
+    h.run_steps(3);
+    assert!(notice(h.state()).contains("muted") && h.state().notice.as_ref().unwrap().error && !h.state().mixing());
+    assert!(!path3.exists());
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}

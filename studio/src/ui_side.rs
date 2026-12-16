@@ -21,6 +21,12 @@ enum Act {
     Nudge(String, i64),
     Here(String),
     Untrim(String),
+    /// Cut the sound in two at the playhead; take In–Out out of it.
+    Split(String),
+    CutRange(String),
+    /// Volume lines on the timeline, on or off; a sound's line taken away.
+    VolMode(bool),
+    ClearLine(String),
     RemoveClip(String),
     NewGroupFor(String),
     NewBusFor(usize),
@@ -95,6 +101,11 @@ pub fn attach_picker(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::D
 
 /// A section heading: caps title, a count, and a + button on the right. Returns whether + was clicked.
 fn section(ui: &mut egui::Ui, title: &str, count: Option<String>, add_tip: &str, enabled: bool) -> bool {
+    section_with(ui, title, count, add_tip, enabled, |_| {})
+}
+
+/// `section`, with more beside the + button: `more` lays it out from the right, in the room left.
+fn section_with(ui: &mut egui::Ui, title: &str, count: Option<String>, add_tip: &str, enabled: bool, more: impl FnOnce(&mut egui::Ui)) -> bool {
     let mut add = false;
     ui.horizontal(|ui| {
         ui.label(theme::caps(title));
@@ -103,6 +114,7 @@ fn section(ui: &mut egui::Ui, title: &str, count: Option<String>, add_tip: &str,
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             add = ui.add_enabled(enabled, theme::icon_button(I_ADD, false, TEAL)).on_hover_text(add_tip).clicked();
+            more(ui);
         });
     });
     add
@@ -157,7 +169,7 @@ impl App {
                     }
                     t
                 });
-                if section(ui, "Sounds", count, "Add sound files at this frame (A)", has) {
+                if section_with(ui, "Sounds", count, "Add sound files at this frame (A)", has, |ui| self.mix_menu(ui)) {
                     self.open_dialog("sounds");
                 }
                 if has && self.p.clips.is_empty() {
@@ -193,6 +205,58 @@ impl App {
             });
         });
         self.apply_acts(acts);
+    }
+
+    /// “Mix to WAV”, beside the Sounds heading: everything that plays, in one sound file for any
+    /// other program. (Not in the header: that is full at the window's first size.)
+    fn mix_menu(&mut self, ui: &mut egui::Ui) {
+        let style = ui.style().clone();
+        let mixing = self.mixing();
+        // Its name is left off where the heading leaves no room for it.
+        let named = ui.available_width() >= 136.0;
+        let mut job = egui::text::LayoutJob::default();
+        theme::icon(I_MIX, 12.0).color(DIM).append_to(&mut job, &style, egui::FontSelection::Default, Align::Center);
+        RichText::new(if named { "  Mix to WAV  " } else { "  " }).color(DIM).size(13.0).append_to(&mut job, &style, egui::FontSelection::Default, Align::Center);
+        theme::icon(I_DOWN, 9.0).color(FAINT).append_to(&mut job, &style, egui::FontSelection::Default, Align::Center);
+        let button = egui::Button::new(job).fill(RAISED).stroke(Stroke::new(1.0, BORDER)).corner_radius(99);
+        let resp = ui.add_enabled(self.has_video() && !mixing, button);
+        // Stays open while the choices are made; “Save WAV…” closes it.
+        egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_min_width(330.0);
+            ui.set_max_width(330.0);
+            ui.label(RichText::new("Mix to WAV").font(theme::strong_font(14.0)));
+            ui.add(egui::Label::new(theme::dim("Every sound that plays, mixed into one WAV file exactly as you hear it here. The file starts where the video starts, so it lines up with it in any other program. Muted sounds are left out.").size(12.5)).wrap());
+            ui.separator();
+            ui.label(theme::caps("Format"));
+            let bits = theme::segmented(
+                ui,
+                if matches!(self.settings.mix_bits, 16 | 32) { self.settings.mix_bits } else { 24 },
+                &[
+                    (16, "16-bit", "The smallest file, and one anything plays. Sounds that add up past full scale are clipped there."),
+                    (24, "24-bit", "For editing programs. Sounds that add up past full scale are clipped there."),
+                    (32, "32-bit float", "Nothing is clipped, however loud the sounds add up. Editing programs read it; some players do not."),
+                ],
+            );
+            if bits != self.settings.mix_bits {
+                self.settings.mix_bits = bits;
+                self.settings_changed();
+            }
+            ui.add_space(4.0);
+            let has_sound = self.video_audio.is_some();
+            let with = self.settings.mix_video_sound && has_sound;
+            let tip = if has_sound { "Put the video's own sound into the mix too, as you hear it under the sounds here" } else { "This video has no sound of its own" };
+            if ui.add_enabled(has_sound, theme::chip("With the video's own sound", with)).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                self.settings.mix_video_sound = !with;
+                self.settings_changed();
+            }
+            ui.add_space(6.0);
+            if ui.add(theme::primary_icon(I_SAVE, "Save WAV…", &style)).clicked() {
+                ui.close();
+                self.save_mix();
+            }
+        });
+        let tip = if mixing { "Writing the mix…" } else { "Mix to WAV: one sound file of every sound placed here, mixed as you hear it" };
+        resp.on_hover_text(tip).on_disabled_hover_text(tip);
     }
 
     /// Mix speakers: groups routed to one are mixed (here, nothing is changed) onto one speaker.
@@ -484,6 +548,11 @@ impl App {
         let connected = self.blender_connected();
         let group_attach = self.p.group(&self.p.clips[i].group).map(|g| g.attach.as_ref().map(|a| a.label()).unwrap_or_else(|| "nothing".into()));
         let linked = self.settings.link_pitch_speed;
+        // What the cutting buttons would do now: the playhead is inside it; In–Out is over part of it.
+        let (now, vol_mode) = (self.now_ms(), self.tl.vol_mode);
+        let (starts, ends) = (self.p.clips[i].start_ms, self.p.clips[i].end_ms());
+        let can_split = now >= starts + 1.0 && now <= ends - 1.0;
+        let over_range = matches!(self.p.mark, Some(Mark { in_ms: Some(a), out_ms: Some(b) }) if b > a && b > starts + 0.5 && a < ends - 0.5);
         let in_mix = self.p.group(&self.p.clips[i].group).and_then(|g| self.p.bus(&g.bus).map(|b| b.name.clone()).or_else(|| g.mixdown.then(|| format!("{} mix", g.name))));
         let frame = egui::Frame::new()
             .fill(if open { SURFACE } else if selected { theme::alpha(TEAL, 0.07) } else { Color32::TRANSPARENT })
@@ -640,6 +709,35 @@ impl App {
                         acts.push(Act::Changed);
                     }
                 });
+                ui.horizontal(|ui| {
+                    field(ui, "Vol. line");
+                    let n = c.vol_line.len();
+                    let text = if n == 0 { "level".to_string() } else { plural(n, "point") };
+                    ui.label(theme::mono(text).size(12.0).color(if n > 0 { TEAL } else { DIM })).on_hover_text("The volume line shapes this sound's volume along its length, on top of Volume: points on the sound's block on the timeline, the volume going from one to the next. Heard here, and written into the file for Blender.");
+                    let tip = if vol_mode {
+                        "Volume lines are showing on the timeline: click a sound's line to put a point on it, drag a point to set the volume there, double-click a point to take it away. Click to put the lines away (V)."
+                    } else {
+                        "Show the volume lines on the timeline, to put points on this sound's line and drag them (V)"
+                    };
+                    if ui.add(theme::ghost("Edit", vol_mode, TEAL)).on_hover_text(tip).clicked() {
+                        acts.push(Act::VolMode(!vol_mode));
+                    }
+                    if n > 0 && ui.add(theme::ghost("clear", false, TEAL)).on_hover_text("Take every point off: the sound's volume all through").clicked() {
+                        acts.push(Act::ClearLine(id.clone()));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    field(ui, "Cut");
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let tip = "Cut this sound in two at the frame showing now (S). Each piece is then a sound of its own, to move, trim or remove; nothing is cut from the file, so an edge can be dragged back out.";
+                    if ui.add_enabled(can_split, egui::Button::new(RichText::new("Split here").size(13.0))).on_hover_text(tip).on_disabled_hover_text("Park the playhead inside this sound, where the cut should be (S)").clicked() {
+                        acts.push(Act::Split(id.clone()));
+                    }
+                    let tip = "Take the part between In and Out out of this sound (Shift+Del). What is left stays where it is.";
+                    if ui.add_enabled(over_range, egui::Button::new(RichText::new("Remove In–Out").size(13.0))).on_hover_text(tip).on_disabled_hover_text("Mark In and Out over the part of this sound to take out (I and O, or Ctrl+Shift+drag on the timeline), then press this (Shift+Del)").clicked() {
+                        acts.push(Act::CutRange(id.clone()));
+                    }
+                });
                 if c.is_trimmed() {
                     ui.horizontal(|ui| {
                         field(ui, "Trim");
@@ -749,6 +847,15 @@ impl App {
                     if let Some(i) = self.p.clip_index(&id) {
                         self.p.select_clips(&[id]);
                         self.untrim(i);
+                    }
+                }
+                Act::Split(id) => self.split_clips(&[id]),
+                Act::CutRange(id) => self.cut_range_out_of(&[id]),
+                Act::VolMode(on) => self.set_vol_mode(on),
+                Act::ClearLine(id) => {
+                    if let Some(i) = self.p.clip_index(&id) {
+                        self.p.clips[i].vol_line.clear();
+                        self.changed();
                     }
                 }
                 Act::RemoveClip(id) => self.remove_clips(&[id]),

@@ -230,8 +230,11 @@ fn describe(a: &Doc, b: &Doc) -> String {
     let is: HashSet<&str> = b.clips.iter().map(|c| c.id.as_str()).collect();
     let added: Vec<&Clip> = b.clips.iter().filter(|c| !was.contains_key(c.id.as_str())).collect();
     let removed: Vec<&Clip> = a.clips.iter().filter(|c| !is.contains(c.id.as_str())).collect();
+    // A sound cut in two: the new one is the rest of a sound that was there, which now ends sooner.
+    let cut_from = |new: &Clip| a.clips.iter().find(|o| Arc::ptr_eq(&o.sound, &new.sound) && o.trim_out_ms == new.trim_out_ms && new.trim_in_ms > o.trim_in_ms && b.clips.iter().any(|c| c.id == o.id && c.trim_out_ms > o.trim_out_ms));
     match (added.len(), removed.len()) {
         (0, 0) => {}
+        (n, 0) if added.iter().all(|c| cut_from(c).is_some()) => return format!("cutting {}", sounds(n, cut_from(added[0]).unwrap_or(added[0]))),
         (n, 0) => return format!("adding {}", sounds(n, added[0])),
         (0, n) => return format!("removing {}", sounds(n, removed[0])),
         _ => return "replacing sounds".into(),
@@ -297,6 +300,8 @@ fn clip_change(o: &Clip, c: &Clip) -> &'static str {
         x.fade_out_ms = c.fade_out_ms;
     }) {
         "trimming"
+    } else if only(|x, c| x.vol_line.clone_from(&c.vol_line)) {
+        "shaping the volume of"
     } else if only(|x, c| x.muted = c.muted) {
         if c.muted { "muting" } else { "unmuting" }
     } else if only(|x, c| x.name.clone_from(&c.name)) {

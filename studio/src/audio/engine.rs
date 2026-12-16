@@ -113,7 +113,7 @@ impl Scrub {
                 }
             }
             self.grains[1] = old; // (the one before that has ended: a hop is longer than a fade)
-            let clip = PlayClip { audio: self.audio.clone(), start_s: 0.0, head_s: self.target.max(0.0), kept_s: GRAIN_S, pitch: 1.0, gain: self.gain, fade_in_s: GRAIN_FADE_S, fade_out_s: GRAIN_FADE_S };
+            let clip = PlayClip { audio: self.audio.clone(), start_s: 0.0, head_s: self.target.max(0.0), kept_s: GRAIN_S, pitch: 1.0, gain: self.gain, fade_in_s: GRAIN_FADE_S, fade_out_s: GRAIN_FADE_S, line: None };
             self.grains[0] = Some(Standalone { clip, t: 0.0 });
         }
         for slot in &mut self.grains {
@@ -158,12 +158,7 @@ impl Mixer {
             }
             Cmd::VideoAudio(a) => {
                 let old = self.video.pop().map(|c| c.audio);
-                self.video = a
-                    .map(|audio| {
-                        let kept_s = audio.duration_s();
-                        vec![PlayClip { audio, start_s: 0.0, head_s: 0.0, kept_s, pitch: 1.0, gain: 1.0, fade_in_s: 0.0, fade_out_s: 0.0 }]
-                    })
-                    .unwrap_or_default();
+                self.video = a.map(|audio| vec![PlayClip::whole(audio)]).unwrap_or_default();
                 let _ = self.chores.send(Chore::Audio(old));
             }
             Cmd::Transport { seq, playing, pos, rate, stop_at } => {
@@ -422,7 +417,7 @@ impl Engine {
     pub fn preview(&self, audio: Arc<AudioData>, from_s: f64, to_s: f64, gain: f32) {
         let from_s = from_s.max(0.0);
         let to_s = to_s.min(audio.duration_s()).max(from_s);
-        let clip = PlayClip { audio, start_s: 0.0, head_s: from_s, kept_s: to_s - from_s, pitch: 1.0, gain, fade_in_s: 0.0, fade_out_s: 0.0 };
+        let clip = PlayClip { audio, start_s: 0.0, head_s: from_s, kept_s: to_s - from_s, pitch: 1.0, gain, fade_in_s: 0.0, fade_out_s: 0.0, line: None };
         let mut p = self.published.lock();
         p.preview_seq += 1;
         p.preview_pos = Some(from_s);

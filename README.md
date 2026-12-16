@@ -244,7 +244,7 @@ different:
   and settings are kept in `%APPDATA%\FoleyStudio` instead of the browser. Palette sounds are
   read from where they are on disk rather than copied; move one and it drops off the palette.
 - Press `F1` or `?` for every keyboard shortcut. The selected sound opens an inspector in the
-  Sounds list (start frame, volume, pitch, speed, fades, trim, group); the others stay one line each.
+  Sounds list (start frame, volume, pitch, speed, fades, volume line, cutting, trim, group); the others stay one line each.
 - **Hide a group.** The eye button on a group card takes that group's sounds off the timeline
   and out of the Sounds list (the header counts them as hidden). With rows set by hand, its
   row goes too when no other group that shows is on it, and the rows left close up. Only what
@@ -277,10 +277,43 @@ different:
   both. The sound is then time-stretched (you see `≈` beside the speed), and that stretched
   audio is what is heard, mixed down and written into the file for Blender. The page does
   not stretch: it plays such a sound as tape, at its pitch.
+- **Cut a sound up.** Park the playhead inside a sound, select it and press `S` (or **Split
+  here** in its inspector): it is cut in two there, and each piece is a sound of its own to
+  move, trim, mute or delete, so cutting twice and deleting the piece in between takes a
+  section out. To take a section out in one go, mark it with In and Out (`I` / `O`, or
+  `Ctrl`+`Shift`+drag) and press `Shift`+`Del` (or **Remove In–Out**): the part of the
+  selected sounds between them goes, and what is left stays where it was against the picture.
+  Both work on every selected sound. Nothing is cut from the file: a piece is the whole file
+  trimmed, so its edge drags back out over what was cut away. With **Auto fade** on, both
+  sides of a cut get its fade. In Blender each piece is a speaker of its own (mix the group
+  down for one).
+- **Volume lines.** **Volume lines** (in the bar above the timeline, or `V`) shows a line on
+  every sound: its volume along its length. Click the line to put a point on it and drag the
+  point up or down for the volume there (a label shows it in dB; near the sound's own volume
+  it snaps to ±0 dB), or along the sound to move it; the volume goes in a straight line from
+  one point to the next. Double-click a point to take it away, or **clear** beside **Vol.
+  line** in the inspector for all of them. The line is on a fader's scale, from silence at the
+  bottom to +6 dB at the top, and works on top of the sound's **Volume**. While the lines show,
+  the rows are tall enough to work on, and a block still drags and trims as usual away from
+  its line. The waveform on the block shrinks where the line is low. The points stay on the
+  audio they were put on when the sound is moved, trimmed, cut in two or changed in speed.
+  It is heard straight away, mixed down, and written into the sound's file for Blender; a
+  session and the draft keep the points.
+- **Mix to WAV.** **Mix to WAV** (beside the **Sounds** heading in the side panel) writes
+  every sound that plays into one WAV file, for an editing program or anything else that is
+  not Blender. It is mixed exactly as you hear it here: timing, trims, fades, volume (lines
+  and mix speakers' too), pitch and speed. Muted sounds are left out; the sounds of hidden
+  groups are in it, as they still play. The file starts where the video starts, so it lines
+  up with the video when both start together, and runs to the video's end, or to the end of
+  the last sound if that is later. It is 48 kHz, stereo if any sound in it is. Choose
+  **16-bit**, **24-bit** (to start with) or **32-bit float**: sounds that add up past full
+  scale are clipped in the first two, and the note over the picture then says by how much, so
+  you can turn them down or mix to float, which keeps everything. **With the video's own
+  sound** puts that into the mix as well. Nothing in the project changes.
 - **Undo and redo.** `Ctrl+Z` takes the last change back, `Ctrl+Y` (or `Ctrl+Shift+Z`) makes it
   again; the two arrows at the end of the Recent bar do the same, and a note over the picture
   says what was undone. Everything in the project is covered: cues, sounds (placing, moving,
-  trimming, fades, volume, pitch, speed, names, deleting, pasting), event groups, the
+  trimming, cutting, fades, volume, volume lines, pitch, speed, names, deleting, pasting), event groups, the
   timeline's rows and mix speakers, up to 200 steps back. A slider dragged or a name typed is
   one step. Undoing **Fill In–Out** brings In and Out back as well. The history starts when a
   video is opened or a session is loaded, and is not kept in files. The palette's own pick,

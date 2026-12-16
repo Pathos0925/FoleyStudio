@@ -6,6 +6,10 @@
 //! Ctrl+click adds or takes out one), Ctrl+Shift+drag to mark a range, scroll to zoom,
 //! middle-drag, Alt+drag or Shift+scroll to pan, double-click to see everything.
 //!
+//! With Volume lines on (the chip over the timeline, or V) every sound shows its volume line:
+//! click the line to put a point on it, drag a point to set the volume there, double-click a
+//! point to take it away. The rows are tall enough for that while it is on.
+//!
 //! Top to bottom it is a strip for the video's waveform and the cues, the rows of sounds, and
 //! the ruler. The rows scroll up and down when they do not all fit (Ctrl+scroll, the bar at
 //! their right, or a middle / Alt drag) and are as tall as asked (Alt+scroll, the Rows menu);
@@ -14,6 +18,7 @@
 use eframe::egui::{self, pos2, vec2, Align, Color32, CursorIcon, Mesh, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke};
 
 use crate::app::App;
+use crate::audio::{line_gain, line_height};
 use crate::model::*;
 use crate::theme::{self, rgb, TEAL};
 
@@ -32,6 +37,40 @@ pub const MIN_STRIP: f32 = 14.0;
 const MIN_ROWS_SHOWN: f32 = 20.0;
 /// Width of the bar that scrolls the rows, at their right.
 const SCROLL_BAR: f32 = 9.0;
+/// With Volume lines on, a row is at least this tall, so a point can be set to a decibel or so.
+pub const VOL_LANE: f32 = 64.0;
+/// How near the pointer has to be to a point of a volume line, and to the line, to take it.
+const POINT_REACH: f32 = 7.0;
+const LINE_REACH: f32 = 5.0;
+/// A point dragged this near the sound's own volume (0 dB) is on it.
+const UNITY_SNAP: f32 = 3.0;
+
+/// Where a gain is on a block's volume line: the line's scale runs over the block's height, a
+/// few pixels clear of its edges (so a point at silence or at the top can still be taken).
+fn line_y(b: Rect, gain: f64) -> f32 {
+    let (top, bottom) = (b.top() + 3.0, b.bottom() - 3.0);
+    bottom - line_height(gain) as f32 * (bottom - top).max(1.0)
+}
+/// ...and the gain at a height on the block.
+fn gain_at_y(b: Rect, y: f32) -> f64 {
+    let (top, bottom) = (b.top() + 3.0, b.bottom() - 3.0);
+    line_gain(((bottom - y) / (bottom - top).max(1.0)) as f64)
+}
+/// Where a file time is across a block (which shows the part of the file that plays), and back.
+fn line_x(b: Rect, c: &Clip, file_ms: f64) -> f32 {
+    b.left() + ((file_ms - c.trim_in_ms) / c.kept_ms().max(1e-9)) as f32 * b.width()
+}
+fn file_ms_at_x(b: Rect, c: &Clip, x: f32) -> f64 {
+    c.trim_in_ms + ((x - b.left()) / b.width().max(1e-6)) as f64 * c.kept_ms()
+}
+
+/// What of a volume line is under the pointer.
+enum LineHit {
+    /// A point: the sound, and which of its points.
+    Point(String, usize),
+    /// The line between points: the sound, and the file time and gain a point put there has.
+    Line(String, f64, f64),
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum ClipPart {
@@ -55,6 +94,9 @@ enum Drag {
     /// A box over the sounds, from `a`: they are selected, with those in `base`. It is one only
     /// once the pointer has gone a little way (`live`): a click selects nothing.
     Box { a: Pos2, b: Pos2, base: Vec<String>, live: bool },
+    /// A point of a sound's volume line: which one, how far from the pointer it was taken, and
+    /// whether the line has changed (a point put on it by this press has changed it already).
+    VolPoint { id: String, index: usize, off: egui::Vec2, moved: bool },
 }
 
 pub struct TimelineState {
@@ -77,6 +119,8 @@ pub struct TimelineState {
     pub max_height: f32,
     /// The sound that was selected when last drawn: a new one is scrolled into sight.
     seen_selected: Option<String>,
+    /// Volume lines are on: every sound shows its line, to put points on and drag them.
+    pub vol_mode: bool,
 }
 
 impl Default for TimelineState {
@@ -94,6 +138,7 @@ impl Default for TimelineState {
             height: 0.0,
             max_height: f32::INFINITY,
             seen_selected: None,
+            vol_mode: false,
         }
     }
 }
@@ -355,6 +400,63 @@ impl App {
         }
         None
     }
+    /// The screen position of point `k` of a sound's volume line, on its block (for tests).
+    #[cfg(test)]
+    pub fn line_point_pos(&self, id: &str, k: usize) -> Option<Pos2> {
+        let (c, b) = (self.p.clip(id)?, self.clip_rect(id)?);
+        let pt = c.vol_line.get(k)?;
+        Some(pos2(line_x(b, c, pt.ms), line_y(b, pt.gain)))
+    }
+    /// Where on a sound's block its volume line is at file time `file_ms` (for tests).
+    #[cfg(test)]
+    pub fn line_pos_at(&self, id: &str, file_ms: f64) -> Option<Pos2> {
+        let (c, b) = (self.p.clip(id)?, self.clip_rect(id)?);
+        Some(pos2(line_x(b, c, file_ms), line_y(b, c.line_gain_at(file_ms))))
+    }
+    /// With Volume lines on: the point of a volume line under `p`, or the line itself there.
+    /// Not the ends of a block, which trim it.
+    fn line_at(&self, p: Pos2) -> Option<LineHit> {
+        if !self.tl.vol_mode || p.y < self.tl.rows_rect.top() || p.y > self.tl.rows_rect.bottom() {
+            return None;
+        }
+        for (id, b) in self.tl.boxes.iter().rev() {
+            if !b.expand(POINT_REACH).contains(p) {
+                continue;
+            }
+            let Some(c) = self.p.clip(id) else { continue };
+            // (Only the points in the part that plays: the others are not on the block.)
+            let (from, to) = (c.trim_in_ms - 0.5, c.duration_ms() - c.trim_out_ms + 0.5);
+            let nearest = c
+                .vol_line
+                .iter()
+                .enumerate()
+                .filter(|(_, pt)| pt.ms >= from && pt.ms <= to)
+                .map(|(k, pt)| (k, (pos2(line_x(*b, c, pt.ms), line_y(*b, pt.gain)) - p).length()))
+                .filter(|x| x.1 <= POINT_REACH)
+                .min_by(|x, y| x.1.total_cmp(&y.1));
+            if let Some((k, _)) = nearest {
+                return Some(LineHit::Point(id.clone(), k));
+            }
+            if !b.contains(p) {
+                continue;
+            }
+            let zone = 7f32.min(b.width() / 3.0);
+            if p.x <= b.left() + zone || p.x >= b.right() - zone {
+                return None;
+            }
+            let file_ms = file_ms_at_x(*b, c, p.x);
+            let gain = c.line_gain_at(file_ms);
+            return ((line_y(*b, gain) - p.y).abs() <= LINE_REACH).then(|| LineHit::Line(id.clone(), file_ms, gain));
+        }
+        None
+    }
+    /// Volume lines on or off (the chip over the timeline, V).
+    pub fn set_vol_mode(&mut self, on: bool) {
+        self.tl.vol_mode = on;
+        if on && !self.p.clips.is_empty() && !self.p.clips.iter().any(|c| c.has_line()) {
+            self.say("Volume lines: click a sound's line to put a point on it, drag the point to set the volume there, double-click it to take it away.", false);
+        }
+    }
     /// The In or Out bracket within a few pixels of `x` (the nearer one).
     fn mark_edge_at(&self, rect: Rect, x: f32) -> Option<bool> {
         let m = self.p.mark?;
@@ -424,7 +526,8 @@ impl App {
                 strips[at.row] = strips[at.row].max(at.strips);
             }
         }
-        let lane = self.row_h();
+        // (With Volume lines on, tall enough to set a point by hand.)
+        let lane = if self.tl.vol_mode { self.row_h().max(VOL_LANE) } else { self.row_h() };
         let strip = MIN_STRIP.max(((lane - 4.0) * 0.55).round());
         let by_hand = self.p.rows > 0;
         let heights = strips.into_iter().enumerate().map(|(row, k)| if by_hand && self.p.row_hidden(row) { 0.0 } else { lane.max(k as f32 * (strip + 1.0) + 3.0) }).collect();
@@ -590,6 +693,18 @@ impl App {
                     self.tl.drag = Some(Drag::Box { a: p, b: p, base: Vec::new(), live: false });
                 } else if let Some(is_in) = self.mark_edge_at(rect, p.x) {
                     self.tl.drag = Some(Drag::MarkEdge { is_in });
+                } else if let Some(hit) = self.line_at(p).filter(|_| !ctrl) {
+                    // A point of a volume line, or the line itself: a point is put there, and dragged.
+                    let (id, index, fresh) = match hit {
+                        LineHit::Point(id, k) => (id, k, false),
+                        LineHit::Line(id, file_ms, gain) => {
+                            let k = self.p.clip_index(&id).map_or(0, |i| self.p.clips[i].add_point(file_ms, gain));
+                            (id, k, true)
+                        }
+                    };
+                    let at = self.p.clip(&id).zip(self.tl.boxes.iter().find(|b| b.0 == id)).and_then(|(c, b)| c.vol_line.get(index).map(|pt| pos2(line_x(b.1, c, pt.ms), line_y(b.1, pt.gain))));
+                    self.p.select_clips(std::slice::from_ref(&id));
+                    self.tl.drag = Some(Drag::VolPoint { id, index, off: at.map_or(egui::Vec2::ZERO, |q| q - p), moved: fresh });
                 } else if let Some((id, part)) = self.clip_at(p) {
                     if ctrl {
                         self.p.toggle_clip(&id);
@@ -731,6 +846,24 @@ impl App {
                     }
                     self.tl.drag = Some(Drag::Clip { id, part, grab_s, from, moved, group });
                 }
+                Some(Drag::VolPoint { id, index, off, mut moved }) => {
+                    // Along the sound (between its neighbours) and up and down: the volume there.
+                    let block = self.tl.boxes.iter().find(|b| b.0 == id).map(|b| b.1);
+                    if let (Some(i), Some(b)) = (self.p.clip_index(&id), block) {
+                        let q = p + off;
+                        let c = &self.p.clips[i];
+                        let before = c.vol_line.get(index).copied();
+                        let file_ms = file_ms_at_x(b, c, q.x);
+                        let gain = if (q.y - line_y(b, 1.0)).abs() <= UNITY_SNAP { 1.0 } else { gain_at_y(b, q.y) };
+                        self.p.clips[i].move_point(index, file_ms, gain);
+                        if self.p.clips[i].vol_line.get(index).copied() != before {
+                            moved = true;
+                            self.sync_clips();
+                        }
+                    }
+                    ctx.set_cursor_icon(CursorIcon::Grabbing);
+                    self.tl.drag = Some(Drag::VolPoint { id, index, off, moved });
+                }
                 Some(Drag::Box { a, base, live, .. }) => {
                     let b = p;
                     let live = live || (b - a).length() >= 4.0;
@@ -765,6 +898,7 @@ impl App {
                         self.p.select_clips(&[id]);
                     }
                 }
+                Some(Drag::VolPoint { moved: true, .. }) => self.changed(),
                 _ => {}
             }
         }
@@ -775,6 +909,8 @@ impl App {
             if self.on_cue_edge(p) {
                 ctx.set_cursor_icon(CursorIcon::ResizeVertical);
             } else if self.scroll_bar_at(p).is_some() {
+            } else if let Some(hit) = self.line_at(p).filter(|_| self.mark_edge_at(rect, p.x).is_none()) {
+                ctx.set_cursor_icon(if matches!(hit, LineHit::Point(..)) { CursorIcon::Grab } else { CursorIcon::Crosshair });
             } else if self.mark_edge_at(rect, p.x).is_some() || self.clip_at(p).is_some_and(|h| h.1 != ClipPart::Body) {
                 ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
             }
@@ -820,7 +956,15 @@ impl App {
                 self.p.view = [start, start + next];
             }
         }
-        if resp.double_clicked() && self.tl.drag.is_none() {
+        // (A double-click soon after another click counts as a triple one: for a point, all the same.)
+        let on_point = if resp.double_clicked() || resp.triple_clicked() { pos.and_then(|p| self.line_at(p)) } else { None };
+        if let (Some(LineHit::Point(id, k)), true) = (&on_point, self.tl.drag.is_none()) {
+            // A point of a volume line: taken away.
+            if let Some(i) = self.p.clip_index(id) {
+                self.p.clips[i].vol_line.remove(*k);
+                self.changed();
+            }
+        } else if resp.double_clicked() && self.tl.drag.is_none() && on_point.is_none() {
             if pos.is_some_and(|p| self.on_cue_edge(p)) {
                 // The line under the strip of cues: back to its own height.
                 self.settings.cue_h = None;
@@ -930,7 +1074,9 @@ impl App {
             let mut m2 = Mesh::default();
             let dark = Color32::from_black_alpha((115.0 * alpha) as u8);
             let bh = b.height();
-            let scale = (c.gain().min(1.0) as f32) * (bh / 2.0 - 2.0); // turned down: the waveform shrinks with it
+            // Turned down, the waveform shrinks with it: by its volume, and along its volume line.
+            let (gain, half) = (c.gain(), bh / 2.0 - 2.0);
+            let lined = c.has_line();
             // Only the kept part of the file's waveform, stretched over the block.
             let d = c.duration_ms();
             let (from, span) = if d > 0.0 { (c.trim_in_ms / d, c.kept_ms() / d) } else { (0.0, 1.0) };
@@ -938,8 +1084,10 @@ impl App {
             let x_start = b.left().max(rect.left() - 2.0);
             let mut px = ((x_start - b.left()) / 2.0).floor() * 2.0;
             while px < b.width() && b.left() + px <= rect.right() {
-                let idx = (((from + (px as f64 / b.width() as f64) * span) * np as f64) as usize).min(np - 1);
-                let a = c.sound.peaks[idx] * scale;
+                let at = from + (px as f64 / b.width() as f64) * span; // how far into the file, 0..1
+                let idx = ((at * np as f64) as usize).min(np - 1);
+                let level = if lined { gain * c.line_gain_at(at * d) } else { gain };
+                let a = c.sound.peaks[idx] * half * level.min(1.0) as f32;
                 let x = b.left() + px;
                 m2.add_colored_rect(Rect::from_min_max(pos2(x, b.center().y - a), pos2(x + 1.0, b.center().y - a + (a * 2.0).max(1.0))), dark);
                 px += 2.0;
@@ -964,9 +1112,36 @@ impl App {
                 painter.add(Shape::convex_polygon(vec![pos2(edge, b.top()), pos2(tip, b.top()), pos2(edge, b.bottom())], Color32::from_black_alpha(102), Stroke::NONE));
                 painter.line_segment([pos2(edge, b.bottom()), pos2(tip, b.top())], Stroke::new(1.0, Color32::WHITE));
             }
+            // The volume line: on every sound with Volume lines on (with its points, to drag);
+            // otherwise only where one was drawn, faintly.
+            let editing = self.tl.vol_mode;
+            if (editing || lined) && b.width() >= 6.0 && bh >= 8.0 {
+                let on_block = painter.with_clip_rect(b.intersect(rows_rect));
+                let (f0, f1) = (c.trim_in_ms, d - c.trim_out_ms);
+                let inside: Vec<(usize, Pos2)> = c.vol_line.iter().enumerate().filter(|(_, pt)| pt.ms >= f0 - 0.5 && pt.ms <= f1 + 0.5).map(|(k, pt)| (k, pos2(line_x(*b, c, pt.ms), line_y(*b, pt.gain)))).collect();
+                let mut path = vec![pos2(b.left(), line_y(*b, c.line_gain_at(f0)))];
+                path.extend(inside.iter().map(|x| x.1));
+                path.push(pos2(b.right(), line_y(*b, c.line_gain_at(f1))));
+                let strong = editing && (lined || self.p.is_selected(c));
+                let (under, over) = if strong { (150, 255) } else if editing { (90, 170) } else { (70, 150) };
+                on_block.add(Shape::line(path.clone(), Stroke::new(if editing { 3.5 } else { 2.5 }, Color32::from_black_alpha((under as f32 * alpha) as u8))));
+                on_block.add(Shape::line(path, Stroke::new(if editing { 1.5 } else { 1.0 }, Color32::from_white_alpha((over as f32 * alpha) as u8))));
+                if editing {
+                    let held = match &self.tl.drag {
+                        Some(Drag::VolPoint { id: held, index, .. }) if held == id => Some(*index),
+                        _ => None,
+                    };
+                    for (k, q) in inside {
+                        let on = held == Some(k);
+                        on_block.circle_filled(q, if on { 5.0 } else { 4.0 }, Color32::from_black_alpha(170));
+                        on_block.circle_filled(q, if on { 4.0 } else { 3.0 }, if on { TEAL } else { Color32::WHITE });
+                    }
+                }
+            }
             if b.width() > 30.0 && bh >= 10.0 {
-                // On a tall block the name sits at the top, clear of the waveform's middle.
-                let y = if bh > 38.0 { b.top() + 9.0 } else { b.center().y };
+                // On a tall block the name sits at the top, clear of the waveform's middle (at the
+                // bottom with Volume lines on: the line of a sound at its own volume is near the top).
+                let y = if bh <= 38.0 { b.center().y } else if editing { b.bottom() - 9.0 } else { b.top() + 9.0 };
                 painter.with_clip_rect(b.intersect(rows_rect)).text(pos2(b.left() + 5.0, y), egui::Align2::LEFT_CENTER, &c.name, name_font(bh), Color32::from_rgb(0x0b, 0x0c, 0x0e));
             }
             if self.p.is_selected(c) {
@@ -1033,6 +1208,23 @@ impl App {
         if let (Some(a), Some(b), true) = (mark_a, mark_b, self.p.mark_done()) {
             pill(format!("{:.2} s", self.p.mark_len_s()), pos2(a + 4.0, top + 16.0), Color32::from_rgb(0x00, 0x23, 0x1f), TEAL);
             let _ = b;
+        }
+
+        // The volume at the point of a volume line that is held, or under the pointer.
+        let point = match &self.tl.drag {
+            Some(Drag::VolPoint { id, index, .. }) => Some((id.clone(), *index)),
+            None => match ui.ctx().pointer_hover_pos().and_then(|p| self.line_at(p)) {
+                Some(LineHit::Point(id, k)) => Some((id, k)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((id, k)) = point {
+            let found = self.p.clip(&id).zip(self.tl.boxes.iter().find(|b| b.0 == id)).and_then(|(c, b)| c.vol_line.get(k).map(|pt| (pt.label(), pos2(line_x(b.1, c, pt.ms), line_y(b.1, pt.gain)))));
+            if let Some((label, q)) = found {
+                let y = if q.y - 24.0 >= rows_rect.top() { q.y - 24.0 } else { q.y + 10.0 };
+                pill(label, pos2(q.x + 8.0, y), Color32::from_rgb(0x00, 0x23, 0x1f), TEAL);
+            }
         }
 
         // Where the pointer is, while hovering.

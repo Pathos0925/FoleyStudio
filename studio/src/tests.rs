@@ -562,3 +562,213 @@ fn timeline_rows_by_hand_put_each_group_on_its_row() {
     h.redo(&mut p);
     assert_eq!((p.rows, p.loose_row, p.group(&steps).unwrap().row), (5, 4, 0));
 }
+
+#[test]
+fn a_sound_is_cut_in_two_and_a_range_taken_out() {
+    use crate::history::History;
+    let sound = one_second("one.wav");
+    let mut first = Clip::new(sound.clone(), 1000.0);
+    first.name = "Step".into();
+    first.fade_in_ms = 20.0;
+    first.fade_out_ms = 30.0;
+    first.set_line([(100.0, 1.0), (900.0, 0.25)]);
+    let id = first.id.clone();
+    let mut p = project_with(vec![first]);
+    let mut h = History::default();
+    h.reset(&p);
+
+    // Not at its very start or end, nor outside it: there is nothing to cut there.
+    assert_eq!(p.split_clip(0, 1000.0), None);
+    assert_eq!(p.split_clip(0, 2000.0), None);
+    assert_eq!(p.split_clip(0, 2500.0), None);
+    assert_eq!(p.clips.len(), 1);
+
+    // Cut at 1.4 s: it ends there, and a sound with the rest of the same file begins there.
+    let later = p.split_clip(0, 1400.0).expect("cut");
+    assert_eq!(p.clips.len(), 2);
+    let (a, b) = (&p.clips[0], &p.clips[1]);
+    assert_eq!((a.id.as_str(), b.id.as_str()), (id.as_str(), later.as_str()), "the first piece is the sound it was");
+    assert!(Arc::ptr_eq(&a.sound, &b.sound), "both play the one file");
+    assert_eq!((a.start_ms, a.end_ms(), a.trim_in_ms, a.trim_out_ms), (1000.0, 1400.0, 0.0, 600.0));
+    assert_eq!((b.start_ms, b.end_ms(), b.trim_in_ms, b.trim_out_ms), (1400.0, 2000.0, 400.0, 0.0));
+    assert_eq!((a.fade_in_ms, a.fade_out_ms, b.fade_in_ms, b.fade_out_ms), (20.0, 0.0, 0.0, 30.0), "each fade stays at its end of the sound");
+    assert_eq!((b.name.as_str(), &b.vol_line), ("Step", &a.vol_line), "the same settings, the volume line on the same audio");
+    h.commit(&p, None);
+    assert_eq!(h.undo(&mut p).as_deref(), Some("cutting “Step”"));
+    assert_eq!((p.clips.len(), p.clips[0].trim_out_ms, p.clips[0].fade_out_ms), (1, 0.0, 30.0));
+    h.redo(&mut p);
+    assert_eq!(p.clips.len(), 2);
+
+    // Played twice as fast, a cut a quarter second into what plays is half a second into the file.
+    let mut fast = Clip::new(sound.clone(), 4000.0);
+    fast.set_speed(2.0, true);
+    p.clips.push(fast);
+    p.split_clip(2, 4250.0).expect("cut");
+    assert_eq!((p.clips[2].end_ms(), p.clips[2].trim_out_ms, p.clips[3].start_ms, p.clips[3].trim_in_ms, p.clips[3].end_ms()), (4250.0, 500.0, 4250.0, 500.0, 4500.0));
+    p.clips.truncate(2);
+
+    // A range taken out of the middle of the second piece: two pieces around the gap.
+    let edges = p.cut_range(&later, 1600.0, 1800.0);
+    assert_eq!(p.clips.len(), 3);
+    let (b, c) = (&p.clips[1], &p.clips[2]);
+    assert_eq!(edges, vec![(later.clone(), false), (c.id.clone(), true)]);
+    assert_eq!((b.start_ms, b.end_ms(), c.start_ms, c.end_ms(), c.trim_in_ms), (1400.0, 1600.0, 1800.0, 2000.0, 800.0));
+    let last = c.id.clone();
+    // Over its head or its tail it is trimmed; one the range does not reach is left alone.
+    assert_eq!(p.cut_range(&last, 1700.0, 1900.0), vec![(last.clone(), true)]);
+    assert_eq!((p.clips[2].start_ms, p.clips[2].trim_in_ms, p.clips[2].end_ms()), (1900.0, 900.0, 2000.0));
+    assert_eq!(p.cut_range(&id, 1300.0, 5000.0), vec![(id.clone(), false)]);
+    assert_eq!((p.clips[0].start_ms, p.clips[0].end_ms(), p.clips[0].trim_out_ms), (1000.0, 1300.0, 700.0));
+    assert!(p.cut_range(&id, 1300.0, 1350.0).is_empty() && p.cut_range(&id, 0.0, 1000.0).is_empty());
+    assert_eq!(p.clips[0].end_ms(), 1300.0);
+    // All of it inside the range: it is removed.
+    p.select_clips(std::slice::from_ref(&later));
+    assert!(p.cut_range(&later, 1000.0, 1600.0).is_empty());
+    assert!(p.clip(&later).is_none() && p.clips.len() == 2 && p.selected_clip.is_none());
+}
+
+#[test]
+fn a_volume_line_is_heard_written_and_kept() {
+    use crate::audio::mix::render_offline;
+    use crate::history::History;
+    let level = |audio: &crate::audio::AudioData, s: f64| audio.channels[0][(s * audio.rate as f64).round() as usize];
+    let near = |a: f32, b: f32| (a - b).abs() < 2e-3;
+    let mut c = Clip::new(one_second("one.wav"), 1000.0);
+    c.name = "Step".into();
+    let id = c.id.clone();
+    assert!(!c.has_line() && !c.is_shaped() && c.line_gain_at(500.0) == 1.0);
+    let mut p = project_with(vec![c]);
+    let mut h = History::default();
+    h.reset(&p);
+
+    // Its own volume up to a quarter second, down to silence at three quarters, and silent after.
+    // (Points given in any order are kept in time order.)
+    p.clips[0].set_line([(750.0, 0.0), (250.0, 1.0)]);
+    let c = &p.clips[0];
+    assert_eq!(c.vol_line, vec![VolPoint { ms: 250.0, gain: 1.0 }, VolPoint { ms: 750.0, gain: 0.0 }]);
+    assert!(c.has_line() && c.is_shaped());
+    // Between two points the line is straight on a fader's scale: halfway down it is -18 dB.
+    assert!((c.line_gain_at(100.0), c.line_gain_at(900.0)) == (1.0, 0.0) && (c.line_gain_at(500.0) - 0.125).abs() < 1e-9);
+    assert_eq!((VolPoint { ms: 0.0, gain: 0.5 }.label(), VolPoint { ms: 0.0, gain: 0.0 }.label()), ("−6.0 dB".to_string(), "silent".to_string()));
+    let heard = render_offline(&[c.play_clip()], 1.0, 48000, 48000, 1);
+    assert!(near(level(&heard, 0.1), 0.5) && near(level(&heard, 0.5), 0.0625) && level(&heard, 0.9) == 0.0, "{} {} {}", level(&heard, 0.1), level(&heard, 0.5), level(&heard, 0.9));
+    h.commit(&p, None);
+    assert_eq!(h.undo(&mut p).as_deref(), Some("shaping the volume of “Step”"));
+    assert!(!p.clips[0].has_line());
+    h.redo(&mut p);
+
+    // The line is on the audio: trimmed, moved or cut in two, each part sounds as it did.
+    p.clips[0].set_trim(400.0, 0.0);
+    let heard = render_offline(&[p.clips[0].play_clip()], 1.0, 48000, 48000, 1);
+    assert!(near(level(&heard, 0.1), 0.0625), "0.1 s in is half a second into the file: {}", level(&heard, 0.1));
+    p.clips[0].set_trim(0.0, 0.0);
+    let later = p.split_clip(0, 1500.0).unwrap();
+    let pcs: Vec<_> = p.clips.iter().map(|c| c.play_clip()).collect();
+    let both = render_offline(&pcs, 1.0, 48000, 48000, 1);
+    assert!(near(level(&both, 0.1), 0.5) && near(level(&both, 0.4999), 0.0625) && near(level(&both, 0.5001), 0.0625) && level(&both, 0.9) == 0.0);
+    p.remove_clips(&[later]);
+    p.clips[0].set_trim(0.0, 0.0);
+    // Played at half speed like tape, it is where the audio is: twice as far along.
+    p.clips[0].set_speed(0.5, true);
+    let slow = render_offline(&[p.clips[0].play_clip()], 1.0, 96000, 48000, 1);
+    assert!(near(level(&slow, 0.2), 0.5) && near(level(&slow, 1.0), 0.0625) && level(&slow, 1.8) == 0.0);
+    // Time-stretched (twice as long at its own pitch) too.
+    p.clips[0].set_pitch(0.0, false);
+    let pc = p.clips[0].play_clip();
+    assert_eq!(pc.line.as_ref().unwrap().points.iter().map(|x| x.0).collect::<Vec<_>>(), vec![0.5, 1.5], "in the stretched copy's time");
+    p.clips[0].set_speed(1.0, false);
+
+    // A point is dragged between its neighbours, inside the part that plays, and no higher than +6 dB.
+    let c = &mut p.clips[0];
+    assert_eq!(c.add_point(500.0, 0.5), 1);
+    c.move_point(1, 100.0, 5.0);
+    assert_eq!(c.vol_line[1], VolPoint { ms: 251.0, gain: 2.0 });
+    c.move_point(1, 2000.0, -1.0);
+    assert_eq!(c.vol_line[1], VolPoint { ms: 749.0, gain: 0.0 });
+    c.set_trim(0.0, 100.0);
+    c.move_point(2, 5000.0, 1.0);
+    assert_eq!(c.vol_line[2].ms, 900.0, "not into the tail that is cut off");
+    c.set_trim(0.0, 0.0);
+    c.set_line([(250.0, 1.0), (750.0, 0.0)]);
+
+    // For Blender it is written into the sound's file (named after it, so a changed line is a new file).
+    let built = formats::build_zip(&Snapshot::of(&p).unwrap(), false);
+    let back = formats::read_foley_zip(built.zip).unwrap();
+    let take = &back.manifest["takes"][0];
+    let file = take["file"].as_str().unwrap();
+    assert!(file.contains(&format!("_vol{}", p.clips[0].line_key())), "{file}");
+    assert_eq!(take["volume"], 1);
+    let written = crate::audio::decode::decode(&back.zip.get(file).unwrap(), "take.wav").unwrap();
+    assert!(near(level(&written, 0.1), 0.5) && near(level(&written, 0.5), 0.0625) && level(&written, 0.9) == 0.0);
+    let (plain, _) = formats::load_takes(&back);
+    assert!(!plain[0].has_line(), "an export's file has the line in it already");
+    // The speakers kept up to date in Blender get it too, in a file of another name once it changes.
+    let items = crate::live::plan(&Snapshot::of(&p).unwrap());
+    assert!(matches!(items[0].source, crate::live::Source::Cut { .. }));
+    let live = crate::audio::decode::decode(&crate::live::render_bytes(&items[0]), "live.wav").unwrap();
+    assert!(near(level(&live, 0.5), 0.0625));
+    // A group's mix is made of what is heard.
+    p.clips[0].group = p.groups[0].id.clone();
+    let mix = formats::render_mix(&Snapshot::of(&p).unwrap(), &p.groups[0]).unwrap();
+    let mixed = crate::audio::decode::decode(&mix.wav, "mix.wav").unwrap();
+    assert!(near(level(&mixed, 0.1), 0.5) && near(level(&mixed, 0.5), 0.0625));
+
+    // A session and a draft keep the line itself, on the whole file.
+    let session = formats::read_foley_zip(formats::build_zip(&Snapshot::of(&p).unwrap(), true).zip).unwrap();
+    assert_eq!(session.session.as_ref().unwrap()["sounds"][id.as_str()]["volume_line"], serde_json::json!([[250, 1], [750, 0]]));
+    let (again, _) = formats::load_takes(&session);
+    assert_eq!((again[0].vol_line.clone(), again[0].duration_ms()), (p.clips[0].vol_line.clone(), 1000.0));
+    let (blob, hash) = (p.clips[0].sound.bytes.clone(), p.clips[0].sound.hash.clone());
+    let (drafted, _) = formats::draft_clips(&formats::draft_json(&p), &|h| (h == hash).then(|| blob.as_ref().clone()));
+    assert_eq!(drafted[0].vol_line, p.clips[0].vol_line);
+    // Anything that is not a point is left out when read; a file from before volume lines has none.
+    assert_eq!(formats::read_line(&serde_json::json!([[10, 0.5], "x", [20], [30, null], [40, 1.5]])), vec![(10.0, 0.5), (40.0, 1.5)]);
+    assert!(formats::read_line(&serde_json::Value::Null).is_empty());
+}
+
+#[test]
+fn the_mix_of_everything_is_what_is_heard() {
+    use crate::audio::decode::decode;
+    use crate::audio::mix::render_offline;
+    use crate::wav::write_mix;
+    let level = |audio: &crate::audio::AudioData, s: f64| audio.channels[0][(s * audio.rate as f64).round() as usize];
+    let near = |a: f32, b: f32| (a - b).abs() < 2e-3;
+    // Half level from 1 s to 2 s; full level (+6 dB) from 1.5 s to 2.5 s; and one that is muted.
+    let quiet = Clip::new(one_second("quiet.wav"), 1000.0);
+    let mut loud = Clip::new(one_second("loud.wav"), 1500.0);
+    loud.gain_db = 20.0 * 2f64.log10();
+    let mut muted = Clip::new(one_second("muted.wav"), 0.0);
+    muted.muted = true;
+    let p = project_with(vec![quiet, loud, muted]);
+    let clips = p.play_clips();
+    assert_eq!(clips.len(), 2, "a muted sound is not in the mix");
+    let frames = 3 * 48000;
+    let heard = render_offline(&clips, 0.0, frames, 48000, 1);
+    for bits in [16u16, 24, 32] {
+        let mut wav = Vec::new();
+        let peak = write_mix(&mut wav, &clips, frames, 48000, 1, bits).unwrap();
+        assert!(near(peak, 1.5), "the loudest the mix gets, clipped or not: {peak}");
+        assert_eq!(wav.len(), 44 + frames * (bits / 8) as usize);
+        let info = crate::audio::decode::wav_info(&wav).unwrap();
+        assert_eq!((info.channels, info.sample_rate, info.bit_depth), (1, 48000, bits));
+        let read = decode(&wav, "mix.wav").unwrap();
+        assert_eq!((read.rate, read.channel_count(), read.frames()), (48000, 1, frames));
+        // It starts where the video starts: silence up to the first sound, and after the last.
+        assert!(level(&read, 0.5) == 0.0 && level(&read, 2.8) == 0.0);
+        assert!(near(level(&read, 1.2), 0.5) && near(level(&read, 2.2), 1.0), "{} {}", level(&read, 1.2), level(&read, 2.2));
+        // Where the two add up past full scale, integers stop there and a float keeps it.
+        assert!(near(level(&read, 1.7), if bits == 32 { 1.5 } else { 1.0 }), "{bits}-bit: {}", level(&read, 1.7));
+        if bits == 32 {
+            assert!(read.channels[0] == heard.channels[0], "sample for sample what playback mixes");
+        }
+    }
+    // Stereo, in blocks that do not divide the length: nothing is lost between them.
+    let frames = 100_001;
+    let mut wav = Vec::new();
+    write_mix(&mut wav, &clips, frames, 48000, 2, 32).unwrap();
+    let read = decode(&wav, "mix.wav").unwrap();
+    assert_eq!((read.channel_count(), read.frames()), (2, frames));
+    assert!(read.channels[0] == heard.channels[0][..frames] && read.channels[1] == read.channels[0], "a mono sound goes to both sides");
+    // A WAV holds 4 GB at most.
+    assert!(write_mix(&mut Vec::new(), &clips, usize::MAX / 16, 48000, 2, 32).is_err());
+}
